@@ -27,7 +27,7 @@ GraphQL · ORM leak · second-order · multi-identity · replayable proof.
 > ⚠️ Only use on systems you are authorized to test. Non-localhost
 > targets require `--authorized`.
 
-## Why sqlhound
+## <img src="docs/assets/icons/icon-hound.png" width="28"> Why sqlhound
 
 Classic SQLi scanners were built for extraction. Modern applications
 hide injection behind GraphQL input objects, ORM operator leaks,
@@ -61,15 +61,9 @@ sqlhound scan http://127.0.0.1:8080/api/search --data-json='{"q":"books"}' --orm
 sqlhound doctor
 ```
 
-## How it works
+## <img src="docs/assets/icons/icon-oracle.png" width="28"> How it works
 
-```mermaid
-flowchart LR
-    A[Target URL] --> B[Crawler + API Discovery]
-    B --> C[Differential Oracle A/B/A/B]
-    C --> D[Replayable Proof]
-    C -.-> E[GraphQL · ORM leak · Second-order · Multi-identity]
-```
+![How sqlhound works](docs/assets/how-it-works.png)
 
 1. 🎯 **Surface discovery** — crawler with URL templates and priority
    frontier, JS bundle mining, OpenAPI, GraphQL introspection, SPA routes.
@@ -96,7 +90,7 @@ flowchart LR
 | 🛡️ Evasion | `--deep` families, tamper transforms, WAF backoff, proxy, OOB listener |
 | 🧰 CLI | profiles, request budget, config file, progress bar, rotating banners, JSON output, exit codes |
 
-## Benchmarks
+## <img src="docs/assets/icons/icon-proof.png" width="28"> Benchmarks
 
 Internal lab: **47/47 scenarios, recall 34/34, 0 false positives** on
 10 safe surfaces ([docs/benchmark.md](docs/benchmark.md)).
