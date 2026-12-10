@@ -81,7 +81,11 @@ impl Ui {
         if self.json || self.quiet {
             return;
         }
-        println!("{}", self.paint("1;36", BANNER));
+        if self.color {
+            println!("{}", rotating_banner());
+        } else {
+            println!("{}", BANNER);
+        }
         println!("  {:<7} {method} {target}", "target");
         println!("  {:<7} {mode}", "mode");
         println!();
@@ -92,7 +96,17 @@ impl Ui {
         if self.json || self.quiet || !std::io::stderr().is_terminal() {
             return;
         }
-        eprintln!("  {} [{}/{}] {label}", self.paint("36", "▸"), index, total);
+        let pct = (index * 100).checked_div(total).unwrap_or(100);
+        let filled = pct * 20 / 100;
+        let bar = format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled));
+        let label: String = label.chars().take(48).collect();
+        eprint!(
+            "\r  {} [{bar}] {index}/{total} {pct}% {label}\x1b[K",
+            self.paint("36", "▸")
+        );
+        if index >= total {
+            eprintln!();
+        }
     }
 
     pub(crate) fn render_finding(&self, f: &Finding) {
@@ -172,6 +186,60 @@ impl Ui {
             );
         }
     }
+}
+
+/// ANSI gradient colorization of the scene banner: cyan to green
+/// across columns, BBS style. Plain BANNER remains the fallback.
+pub(crate) fn scene_banner() -> String {
+    const PALETTE: [u16; 8] = [51, 45, 39, 33, 42, 46, 82, 118];
+    let mut out = String::new();
+    for line in BANNER_SCENE.lines() {
+        let width = line.chars().count().max(1);
+        for (i, c) in line.chars().enumerate() {
+            if c == ' ' {
+                out.push(' ');
+            } else {
+                let color = PALETTE[(i * PALETTE.len()) / width];
+                out.push_str(&format!("\x1b[38;5;{color}m{c}"));
+            }
+        }
+        out.push_str("\x1b[0m\n");
+    }
+    out.trim_end().to_string()
+}
+
+/// Rotates the color banner per run: BBS scene gradient, halftone
+/// dots in white, or plain ansi_shadow in bold cyan.
+pub(crate) fn rotating_banner() -> String {
+    match next_banner_index() % 3 {
+        0 => scene_banner(),
+        1 => format!("\x1b[1;37m{BANNER_DOTS}\x1b[0m"),
+        _ => format!("\x1b[1;36m{BANNER}\x1b[0m"),
+    }
+}
+
+/// Persistent rotation counter in the user cache dir so consecutive
+/// runs cycle scene -> dots -> ansi_shadow. Falls back to epoch
+/// seconds when the cache dir is unavailable.
+fn next_banner_index() -> u64 {
+    let fallback = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let Some(home) = std::env::var_os("HOME") else {
+        return fallback;
+    };
+    let dir = std::path::PathBuf::from(home).join(".cache/sqlhound");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return fallback;
+    }
+    let file = dir.join("banner-counter");
+    let current: u64 = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let _ = std::fs::write(&file, (current + 1).to_string());
+    current
 }
 
 pub(crate) fn build_json_report(

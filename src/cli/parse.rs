@@ -88,7 +88,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("sqlhound 1.17.0");
+                println!("sqlhound 1.18.0");
                 std::process::exit(0);
             }
             "--url" | "-u" => {
@@ -291,6 +291,33 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 cfg.extract = Some(args.get(i).ok_or("--extract needs a target")?.clone());
             }
             "--deep" => cfg.deep = true,
+            "--profile" => {
+                i += 1;
+                let name = args.get(i).ok_or("--profile needs a value")?.clone();
+                match name.as_str() {
+                    "stealth" => {
+                        cfg.delay_ms = 500;
+                        cfg.threads = 1;
+                    }
+                    "balanced" => {
+                        cfg.delay_ms = 150;
+                        cfg.threads = 2;
+                    }
+                    "aggressive" => {
+                        cfg.delay_ms = 25;
+                        cfg.threads = 4;
+                        cfg.deep = true;
+                        cfg.allow_timing = true;
+                        cfg.orm_probes = true;
+                        cfg.header_probes = true;
+                    }
+                    other => {
+                        return Err(format!(
+                            "unknown profile {other} (stealth|balanced|aggressive)"
+                        ))
+                    }
+                }
+            }
             "--delay-ms" | "--delay" => {
                 i += 1;
                 cfg.delay_ms = args
