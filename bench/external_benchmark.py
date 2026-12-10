@@ -97,6 +97,33 @@ TARGETS = [
         "cookie": "",
         "vulnerable": True,
     },
+    {
+        "name": "juice-shop-track-order",
+        "app": "Juice Shop v20.5.0 (/rest/track-order/:id, NoSQL-ish hard case)",
+        "url": "http://127.0.0.1:3000/rest/track-order/5267-1234",
+        "param": "track-order_id",
+        "data": None,
+        "cookie": "",
+        "vulnerable": False,
+    },
+    {
+        "name": "juice-shop-product-id",
+        "app": "Juice Shop v20.5.0 (/api/Products/:id, negative control)",
+        "url": "http://127.0.0.1:3000/api/Products/1",
+        "param": "Product_id",
+        "data": None,
+        "cookie": "",
+        "vulnerable": False,
+    },
+    {
+        "name": "juice-shop-reviews-id",
+        "app": "Juice Shop v20.5.0 (/rest/products/:id/reviews, negative control)",
+        "url": "http://127.0.0.1:3000/rest/products/1/reviews",
+        "param": "product_id",
+        "data": None,
+        "cookie": "",
+        "vulnerable": False,
+    },
 ]
 
 

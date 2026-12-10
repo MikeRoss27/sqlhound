@@ -25,6 +25,22 @@ pub(crate) fn second_order_variants(base: &str) -> Vec<(&'static str, String, St
         ("error", format!("{base}d"), format!("{base}d'")),
     ]
 }
+/// Numeric stored-ID variants: the stored value is an ID later
+/// interpolated unquoted. Canary is a distinct numeric token per
+/// variant, echoed by the trigger.
+pub(crate) fn second_order_id_variants(seed: u64) -> Vec<(&'static str, String, String)> {
+    let base = 900_000_000 + (seed % 90_000_000);
+    vec![
+        ("benign", format!("{base}1"), format!("{base}1")),
+        ("true", format!("{base}2"), format!("{base}2 AND 1=1")),
+        ("false", format!("{base}3"), format!("{base}3 AND 1=2")),
+        (
+            "error",
+            format!("{base}4"),
+            format!("{base}4 AND (SELECT 1/0)"),
+        ),
+    ]
+}
 impl<'a> Scanner<'a> {
     pub(crate) fn fetch_template(
         &mut self,
@@ -107,7 +123,12 @@ impl<'a> Scanner<'a> {
         for repeat in 0..self.cfg.repeats {
             let base = format!("sh{}x{}r{}", std::process::id(), secs, repeat);
             let mut results: Vec<(&str, String, Response, Fingerprint)> = Vec::new();
-            for (label, canary, payload) in second_order_variants(&base) {
+            let variants = if self.cfg.so_id {
+                second_order_id_variants(secs + repeat as u64)
+            } else {
+                second_order_variants(&base)
+            };
+            for (label, canary, payload) in variants {
                 let (store_resp, _) = self.fetch_template(
                     &store_template,
                     &[("{{payload}}", payload.as_str())],

@@ -421,11 +421,14 @@ impl<'a> Scanner<'a> {
         headers: Option<&[(String, String)]>,
         method_str: &str,
     ) -> Result<(Response, Fingerprint), String> {
-        let cap = if self.cfg.crawl || self.cfg.canary_graph {
-            3000
-        } else {
-            300
-        };
+        let cap = self
+            .cfg
+            .budget
+            .unwrap_or(if self.cfg.crawl || self.cfg.canary_graph {
+                3000
+            } else {
+                300
+            });
         let used = match &self.shared_requests {
             Some(shared) => shared.load(std::sync::atomic::Ordering::Relaxed),
             None => self.requests,

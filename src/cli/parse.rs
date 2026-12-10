@@ -4,6 +4,22 @@ use crate::prelude::*;
 
 pub(crate) fn parse_args() -> Result<Config, String> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.first().map(|a| a.as_str()) == Some("doctor") {
+        println!("sqlhound {}", env!("CARGO_PKG_VERSION"));
+        let home = std::env::var("HOME").unwrap_or_default();
+        let config = format!("{home}/.config/sqlhound/config.toml");
+        println!(
+            "config {}",
+            if std::path::Path::new(&config).exists() {
+                config.as_str()
+            } else {
+                "none (defaults)"
+            }
+        );
+        println!("cache {home}/.cache/sqlhound");
+        println!("doctor ok");
+        std::process::exit(0);
+    }
     let (command, args) = match preprocess_cli_args(raw_args)? {
         CliAction::Print(text) => {
             println!("{text}");
@@ -42,6 +58,9 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         authorized: false,
         orm_probes: false,
         header_probes: false,
+        ai_probes: false,
+        so_id: false,
+        budget: None,
         proxy: None,
         login_url: None,
         login_data: None,
@@ -81,6 +100,24 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         identities: vec![],
         command,
     };
+    // Config file defaults (~/.config/sqlhound/config.toml,
+    // key = value lines: delay_ms, threads, budget). CLI overrides.
+    if let Ok(home) = std::env::var("HOME") {
+        if let Ok(text) = std::fs::read_to_string(format!("{home}/.config/sqlhound/config.toml")) {
+            for line in text.lines() {
+                let Some((key, value)) = line.split_once('=') else {
+                    continue;
+                };
+                let value = value.trim().trim_matches('"');
+                match key.trim() {
+                    "delay_ms" => cfg.delay_ms = value.parse().unwrap_or(cfg.delay_ms),
+                    "threads" => cfg.threads = value.parse().unwrap_or(cfg.threads),
+                    "budget" => cfg.budget = value.parse().ok(),
+                    _ => {}
+                }
+            }
+        }
+    }
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -89,7 +126,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("sqlhound 1.20.0");
+                println!("sqlhound 1.24.0");
                 std::process::exit(0);
             }
             "--url" | "-u" => {
@@ -181,6 +218,17 @@ pub(crate) fn parse_args() -> Result<Config, String> {
             "--authorized" => cfg.authorized = true,
             "--orm-probes" => cfg.orm_probes = true,
             "--header-probes" => cfg.header_probes = true,
+            "--ai-probes" => cfg.ai_probes = true,
+            "--so-id" => cfg.so_id = true,
+            "--budget" => {
+                i += 1;
+                cfg.budget = Some(
+                    args.get(i)
+                        .ok_or("--budget needs a value")?
+                        .parse()
+                        .map_err(|_| "invalid --budget")?,
+                );
+            }
             "--orm-relation" => {
                 i += 1;
                 let spec = args

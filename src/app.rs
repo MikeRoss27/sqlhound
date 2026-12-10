@@ -118,7 +118,8 @@ pub(crate) fn run() {
         + cfg.orm_relations.len()
         + cfg.cross_canaries.len()
         + usize::from(cfg.second_order.is_some())
-        + usize::from(!cfg.identities.is_empty());
+        + usize::from(!cfg.identities.is_empty())
+        + usize::from(cfg.ai_probes && !params.is_empty());
     // Resume: load finished findings for this exact target.
     let session_target = format!("{method} {target}");
     let mut loaded_findings: Vec<Finding> = Vec::new();
@@ -382,6 +383,10 @@ pub(crate) fn run() {
     }
     if cfg.second_order.is_some() {
         run_task!("second-order [store->trigger]", scanner.scan_second_order());
+    }
+    if cfg.ai_probes && !params.is_empty() {
+        let param = params[0].clone();
+        run_task!("ai [text-to-sql]", scanner.scan_ai_differential(&param));
     }
     if !cfg.identities.is_empty() {
         run_task!(

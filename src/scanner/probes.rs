@@ -696,6 +696,12 @@ pub(crate) fn oracle_candidates(
             70,
         ),
         (
+            "identifier/alias-list",
+            format!("{value} ASC, 1-- -"),
+            format!("{value} DESC, 1-- -"),
+            70,
+        ),
+        (
             "identifier/dq-direction",
             format!("{value}\" ASC-- -"),
             format!("{value}\" DESC-- -"),

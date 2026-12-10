@@ -75,6 +75,49 @@ impl Scanner<'_> {
     }
 }
 
+impl Scanner<'_> {
+    /// Text-to-SQL differential: canary questions whose true/false
+    /// variants should return baseline-like vs empty results if the
+    /// model-generated SQL honors the injected condition. Capped at
+    /// POSSIBLE (35): an LLM can mimic the differential without SQL.
+    pub(crate) fn scan_ai_differential(&mut self, param: &TargetParam) -> Result<Finding, String> {
+        let (url, body) = self.request_parts(None, None, None);
+        let (_, base) = self.fetch_parts_h(url, body, None)?;
+        let pairs = [
+            ("show all rows where 1=1", "show all rows where 1=2"),
+            (
+                "list records and include every row",
+                "list records but exclude every row where id=id",
+            ),
+        ];
+        let mut finding = Finding {
+            param: "ai [text-to-sql]".to_string(),
+            score: 0,
+            evidence: vec![],
+            proof: vec![],
+        };
+        for (true_q, false_q) in pairs {
+            let (url, body) = self.request_parts(Some((param, true_q)), None, None);
+            let (_, true_view) = self.fetch_parts_h(url, body, None)?;
+            let (url, body) = self.request_parts(Some((param, false_q)), None, None);
+            let (_, false_view) = self.fetch_parts_h(url, body, None)?;
+            let sim_true = similarity_cluster(&base, &true_view);
+            let sim_false = similarity_cluster(&base, &false_view);
+            if sim_true >= 0.85 && sim_false < 0.50 {
+                finding.score = 35;
+                finding.evidence.push(format!(
+                    "text-to-SQL canary differential: true question ~baseline (sim {sim_true:.2}), false diverges (sim {sim_false:.2}); capped POSSIBLE, manual confirmation required"
+                ));
+                return Ok(finding);
+            }
+        }
+        finding
+            .evidence
+            .push("no text-to-SQL canary differential".to_string());
+        Ok(finding)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +145,9 @@ mod tests {
             authorized: false,
             orm_probes: false,
             header_probes: false,
+            ai_probes: false,
+            so_id: false,
+            budget: None,
             proxy: None,
             login_url: None,
             login_data: None,

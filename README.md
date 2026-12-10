@@ -5,7 +5,7 @@
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.20.0 · differential SQLi detection, no extraction
+  sqlhound 1.24.0 · differential SQLi detection, no extraction
 ```
 
 Scanner de détection SQLi en Rust, pensé pour les surfaces modernes et la réduction des faux positifs. Contrairement aux scanners blind classiques centrés sur l'extraction, sqlhound cherche d'abord un **oracle différentiel reproductible**.
@@ -77,7 +77,7 @@ Sortie pensée pour le terminal et les scripts :
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.20.0 · differential SQLi detection, no extraction
+  sqlhound 1.24.0 · differential SQLi detection, no extraction
   target  GET http://127.0.0.1:18080/search
   mode    command=scan tasks=1 repeats=2 delay=150ms orm=off timing=off
 

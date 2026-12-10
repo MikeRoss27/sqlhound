@@ -65,3 +65,23 @@ Ghauri 40.7s.
 Reproduce: start the three apps locally (see `bench/external_benchmark.py`
 target definitions), then `cargo build && python3 bench/external_benchmark.py`.
 Raw logs and `results.json` land in `bench/external/results/` (gitignored).
+
+## Re-run 2026-12-10 (v1.23.0, Juice Shop only)
+
+DVWA/WebGoat could not be relaunched (no PHP/Java in the VM), so this
+run covers the two Juice Shop surfaces, all three tools, level 1:
+
+| Target | sqlhound | sqlmap | Ghauri |
+|---|---|---|---|
+| juice-shop-login | detected 95, 8 req, 0.7s | missed, 6 req | missed, 4 req |
+| juice-shop-search | detected 95, 20 req, 1.0s | missed, 94 req | detected, 732 req, 13.0s |
+
+Negative control spot-check: `GET /rest/products/1` path id scored
+CLEAN 0 (17 requests). Still a smoke benchmark, not a ranking:
+DVWA/WebGoat re-run and more hard negatives remain open.
+
+Added surfaces beyond search/login (sqlhound only): track-order
+dashed ID (hard NoSQL-ish case, score 15 weak, not claimed),
+`/api/Products/1` and `/rest/products/1/reviews` negative controls
+both CLEAN 0. Dashed tracking IDs are now recognized as path
+parameters.

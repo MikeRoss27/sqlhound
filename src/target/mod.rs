@@ -247,6 +247,15 @@ pub(crate) fn segment_kind(seg: &str) -> Option<&'static str> {
     {
         return Some("uuid");
     }
+    // Order/tracking ids like 5267-1234: dashed alphanumeric token
+    // containing a digit.
+    if seg.len() >= 5
+        && seg.contains('-')
+        && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && seg.chars().any(|c| c.is_ascii_digit())
+    {
+        return Some("id");
+    }
     if seg.len() >= 12
         && seg.chars().all(|c| c.is_ascii_hexdigit())
         && seg.chars().any(|c| c.is_ascii_digit())

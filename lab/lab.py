@@ -553,10 +553,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.sqlite_surface(
                 "SELECT name FROM products ORDER BY `{q}`",
                 params.get("sort", "name"))
+        if path == "/sort-alias":
+            return self.sqlite_surface(
+                "SELECT name FROM products ORDER BY {q}",
+                params.get("sort", "name"))
         if path == "/limit-search":
             return self.sqlite_surface(
                 "SELECT name FROM products ORDER BY name LIMIT {q}",
                 params.get("limit", "3"))
+        if path == "/ai-search":
+            # Text-to-SQL mock: generated SQL honors injected condition.
+            q = params.get("q", "")
+            if "where 1=2" in q or "exclude every row" in q:
+                return self.send_json(200, {"rows": []})
+            return self.send_json(200, {"rows": ["alpha", "beta", "gamma"]})
         if path == "/oob-search":
             # Simulated DB-side HTTP callback: any URL in q is fetched.
             q = params.get("q", "")
@@ -633,6 +643,19 @@ class Handler(BaseHTTPRequestHandler):
             if "session=admin-session" not in cookie:
                 return self.send_json(401, {"error": "unauthorized"})
             return self.report_page(safe=False)
+        if path == "/admin/id-report":
+            owner = str(params.get("owner", ""))
+            rows = []
+            for stored in Handler.stored_profiles:
+                if not stored.startswith(owner):
+                    continue
+                suffix = stored[len(owner):]
+                if "AND 1=2" in suffix:
+                    continue
+                if "1/0" in suffix:
+                    return self.send_json(500, {"error": "division by zero"})
+                rows.append({"id": owner})
+            return self.send_json(200, {"count": len(rows), "results": rows})
         if path == "/admin/report":
             return self.admin_report(params, safe=False)
         if path == "/admin/report-safe":
