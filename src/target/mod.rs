@@ -25,6 +25,8 @@ pub(crate) enum Location {
     Query(usize),
     Json(Vec<PathSeg>),
     Form(usize),
+    /// Index of a path segment (REST id), e.g. /products/42 -> 1.
+    Path(usize),
     /// Byte span of a string literal inside a GraphQL query document.
     GraphQLInline(usize, usize),
 }
@@ -45,6 +47,7 @@ impl TargetParam {
             Location::Query(_) => format!("{} [query]", self.name),
             Location::Json(_) => format!("{} [json]", self.name),
             Location::Form(_) => format!("{} [form]", self.name),
+            Location::Path(_) => format!("{} [path]", self.name),
             Location::GraphQLInline(_, _) => format!("{} [graphql-inline]", self.name),
         }
     }
@@ -212,6 +215,62 @@ pub(crate) fn build_form_body(params: &[(String, String)]) -> String {
         .collect::<Vec<_>>()
         .join("&")
 }
+
+/// Classify a path segment: Some("id"|"uuid"|"hex") when it looks
+/// like a resource identifier rather than a route name.
+pub(crate) fn segment_kind(seg: &str) -> Option<&'static str> {
+    if seg.is_empty() {
+        return None;
+    }
+    if seg.chars().all(|c| c.is_ascii_digit()) {
+        return Some("id");
+    }
+    let parts: Vec<&str> = seg.split('-').collect();
+    if parts.len() == 5
+        && parts
+            .iter()
+            .all(|p| p.chars().all(|c| c.is_ascii_hexdigit()))
+        && seg.len() == 36
+    {
+        return Some("uuid");
+    }
+    if seg.len() >= 12
+        && seg.chars().all(|c| c.is_ascii_hexdigit())
+        && seg.chars().any(|c| c.is_ascii_digit())
+        && seg.chars().any(|c| c.is_ascii_alphabetic())
+    {
+        return Some("hex");
+    }
+    None
+}
+
+/// REST path parameters: /products/42/orders/7 -> two testable
+/// parameters. Route names (alpha segments) are not parameters.
+pub(crate) fn path_target_params(url: &Url) -> Vec<TargetParam> {
+    let segments: Vec<&str> = url.path.split('/').collect();
+    let mut out = Vec::new();
+    for (idx, seg) in segments.iter().enumerate() {
+        if segment_kind(seg).is_none() {
+            continue;
+        }
+        let prev = segments[..idx]
+            .iter()
+            .rev()
+            .find(|s| !s.is_empty() && segment_kind(s).is_none());
+        let leaf = match prev {
+            Some(p) => format!("{}_id", p.trim_end_matches('s')),
+            None => "id".to_string(),
+        };
+        out.push(TargetParam {
+            name: format!("{leaf}@path{idx}"),
+            leaf,
+            value: url_decode(seg),
+            location: Location::Path(idx),
+        });
+    }
+    out
+}
+
 pub(crate) fn target_params(cfg: &Config) -> Vec<TargetParam> {
     target_params_for(&cfg.url, &cfg.body)
 }
@@ -228,6 +287,7 @@ pub(crate) fn target_params_for(url: &Url, body: &Option<BodyKind>) -> Vec<Targe
             location: Location::Query(i),
         })
         .collect();
+    out.extend(path_target_params(url));
     match body {
         Some(BodyKind::Json(body)) => {
             if is_graphql_envelope(body) {

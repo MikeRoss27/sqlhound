@@ -55,6 +55,49 @@ pub(crate) struct ApiDiscoveryStats {
     pub(crate) graphql_tasks: usize,
 }
 
+/// Decode the HTML/XML entities that actually appear in href/action/loc
+/// values. Without this, `/search?q=a&amp;sort=id` crawls as a bogus
+/// `amp;sort` parameter and the real sort surface is never tested.
+pub(crate) fn html_unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos..];
+        let Some(end) = tail.find(';').filter(|e| *e <= 10) else {
+            out.push('&');
+            rest = &tail[1..];
+            continue;
+        };
+        let entity = &tail[1..end];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &tail[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn html_attr(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
     let mut search = 0;
@@ -67,15 +110,15 @@ pub(crate) fn html_attr(tag: &str, name: &str) -> Option<String> {
         if before_ok && rest_trim.starts_with('=') {
             let value = rest_trim[1..].trim_start();
             if let Some(stripped) = value.strip_prefix('"') {
-                return stripped.split('"').next().map(|v| v.to_string());
+                return stripped.split('"').next().map(html_unescape);
             }
             if let Some(stripped) = value.strip_prefix('\'') {
-                return stripped.split('\'').next().map(|v| v.to_string());
+                return stripped.split('\'').next().map(html_unescape);
             }
             return value
                 .split(|c: char| c.is_whitespace() || c == '>')
                 .next()
-                .map(|v| v.to_string());
+                .map(html_unescape);
         }
         search = start + name.len();
     }
@@ -98,6 +141,18 @@ pub(crate) fn extract_links(html: &str) -> Vec<String> {
         search = end + 1;
     }
     out
+}
+
+/// `<base href>` re-roots every relative link/form action on the page;
+/// ignoring it sends the crawler to paths that do not exist.
+pub(crate) fn extract_base_href(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<base")?;
+    let end = lower[start..]
+        .find('>')
+        .map(|e| start + e)
+        .unwrap_or(html.len());
+    html_attr(&html[start..end], "href")
 }
 
 pub(crate) fn parse_forms(html: &str) -> Vec<FormDef> {
@@ -152,6 +207,33 @@ pub(crate) fn parse_forms(html: &str) -> Vec<FormDef> {
             }
             tsearch = tend + 1;
         }
+        // Selects are classic sort/filter surfaces.
+        let mut ssearch = 0;
+        while let Some(spos) = inner_lower[ssearch..].find("<select") {
+            let sstart = ssearch + spos;
+            let stag_end = inner_lower[sstart..]
+                .find('>')
+                .map(|e| sstart + e)
+                .unwrap_or(inner.len());
+            if let Some(name) = html_attr(&inner[sstart..stag_end], "name") {
+                let close = inner_lower[stag_end..]
+                    .find("</select")
+                    .map(|e| stag_end + e)
+                    .unwrap_or(inner.len());
+                let options = &inner[stag_end..close];
+                let options_lower = &inner_lower[stag_end..close];
+                let mut value = String::new();
+                if let Some(opos) = options_lower.find("<option") {
+                    let oend = options_lower[opos..]
+                        .find('>')
+                        .map(|e| opos + e)
+                        .unwrap_or(options.len());
+                    value = html_attr(&options[opos..oend], "value").unwrap_or_default();
+                }
+                fields.push((name, value, "select".into()));
+            }
+            ssearch = stag_end + 1;
+        }
         forms.push(FormDef {
             action,
             method,
@@ -170,7 +252,16 @@ pub(crate) fn is_csrf_field(name: &str) -> bool {
 pub(crate) fn is_testable_input(itype: &str) -> bool {
     matches!(
         itype,
-        "text" | "search" | "number" | "hidden" | "email" | "url" | "tel" | "textarea" | ""
+        "text"
+            | "search"
+            | "number"
+            | "hidden"
+            | "email"
+            | "url"
+            | "tel"
+            | "textarea"
+            | "select"
+            | ""
     )
 }
 
@@ -262,17 +353,121 @@ pub(crate) fn url_to_string(url: &Url) -> String {
     full
 }
 
-pub(crate) fn url_key(url: &Url) -> String {
-    let mut key = url.path.clone();
+/// URL template: identifier segments collapse to {id}/{uuid}/{hex}
+/// and query values drop out, so /products/1, /products/2 and
+/// /products/3?page=2 are one crawl target, not three. This is the
+/// main defense against pagination/catalog explosion.
+pub(crate) fn url_template(url: &Url) -> String {
+    let mut key = url
+        .path
+        .split('/')
+        .map(|seg| match segment_kind(seg) {
+            Some(kind) => format!("{{{kind}}}"),
+            None => seg.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("/");
     if !url.params.is_empty() {
-        let names: Vec<&str> = url.params.iter().map(|(n, _)| n.as_str()).collect();
+        let mut names: Vec<&str> = url.params.iter().map(|(n, _)| n.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
         key.push('?');
         key.push_str(&names.join("&"));
     }
     key
 }
 
-/// BFS same-origin crawl from the seed URL. Discovers links with query
+pub(crate) fn url_key(url: &Url) -> String {
+    url_template(url)
+}
+
+/// State-changing GET endpoints a crawler must never follow.
+pub(crate) fn is_dangerous_path(path: &str) -> bool {
+    path.split('/').any(|seg| {
+        let s = seg.to_ascii_lowercase();
+        [
+            "logout", "signout", "sign-out", "delete", "remove", "destroy",
+        ]
+        .iter()
+        .any(|w| s.contains(w))
+    })
+}
+
+/// Crawl priority: parameterized, search/filter/sort and API-ish
+/// URLs first; pagination-only and deep pages last. The page budget
+/// is spent where SQLi actually lives.
+pub(crate) fn crawl_priority(url: &Url, depth: usize) -> i32 {
+    let mut score: i32 = 0;
+    let path = url.path.to_ascii_lowercase();
+    if !url.params.is_empty() {
+        score += 50;
+    }
+    const HOT_PARAMS: &[&str] = &[
+        "q", "query", "search", "keyword", "sort", "order", "orderby", "filter", "id", "user",
+        "category", "cat", "name", "title", "author", "tag",
+    ];
+    if url
+        .params
+        .iter()
+        .any(|(n, _)| HOT_PARAMS.contains(&n.to_ascii_lowercase().as_str()))
+    {
+        score += 30;
+    }
+    if url.params.len() == 1
+        && matches!(
+            url.params[0].0.to_ascii_lowercase().as_str(),
+            "page" | "p" | "offset" | "cursor"
+        )
+    {
+        score -= 30;
+    }
+    const HOT_PATHS: &[&str] = &[
+        "search", "api", "catalog", "product", "user", "order", "report", "export", "admin",
+        "filter", "list", "item", "invoice", "account",
+    ];
+    if HOT_PATHS.iter().any(|w| path.contains(w)) {
+        score += 20;
+    }
+    if url.path.split('/').any(|seg| segment_kind(seg).is_some()) {
+        score += 15;
+    }
+    score - (depth as i32) * 5
+}
+
+/// Sitemap URLs declared in robots.txt.
+pub(crate) fn robots_sitemaps(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            if k.trim().eq_ignore_ascii_case("sitemap") {
+                Some(v.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// <loc> entries of a sitemap.xml document.
+pub(crate) fn sitemap_locs(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<loc>") {
+        let after = &rest[start + 5..];
+        let Some(end) = after.find("</loc>") else {
+            break;
+        };
+        out.push(html_unescape(after[..end].trim()));
+        rest = &after[end + 6..];
+    }
+    out
+}
+
+pub(crate) fn is_sitemap_index(xml: &str) -> bool {
+    xml.contains("<sitemapindex")
+}
+
+/// Priority same-origin crawl from the seed URL. Discovers links with query
 /// parameters and HTML forms; returns deduplicated scan tasks by
 /// method + path + parameter-name signature.
 pub(crate) fn crawl(scanner: &mut Scanner, cfg: &Config) -> CrawlOutcome {
@@ -287,18 +482,90 @@ pub(crate) fn crawl_with_headers(
     cfg: &Config,
     headers: Option<&[(String, String)]>,
 ) -> CrawlOutcome {
-    use std::collections::{HashSet, VecDeque};
-    let mut queue: VecDeque<(Url, usize)> = VecDeque::new();
+    use std::collections::HashSet;
+    // (priority, insertion order, url, depth); pop highest priority,
+    // earliest insertion on ties.
+    let mut queue: Vec<(i32, usize, Url, usize)> = Vec::new();
+    let mut seq = 0usize;
     let mut visited: HashSet<String> = HashSet::new();
     let mut task_sigs: HashSet<String> = HashSet::new();
     let mut form_sigs: HashSet<String> = HashSet::new();
     let mut tasks: Vec<CrawlTask> = Vec::new();
     let mut pages: Vec<(Url, String)> = Vec::new();
     let mut forms: Vec<DiscoveredForm> = Vec::new();
-    queue.push_back((cfg.url.clone(), 0));
+    queue.push((crawl_priority(&cfg.url, 0), seq, cfg.url.clone(), 0));
+    seq += 1;
     visited.insert(url_key(&cfg.url));
 
-    while let Some((page, depth)) = queue.pop_front() {
+    // Seed from robots.txt sitemap declarations and /sitemap.xml:
+    // declared URLs are the site's own map of interesting pages.
+    // Disallow rules are not honored: this is an authorized scanner,
+    // and disallowed paths are often the interesting ones.
+    let mut sitemap_urls: Vec<Url> = Vec::new();
+    let mut robots_url = cfg.url.clone();
+    robots_url.path = "/robots.txt".into();
+    robots_url.params.clear();
+    if let Ok(text) = scanner.fetch_page_with_headers(&robots_url, headers) {
+        for declared in robots_sitemaps(&text).into_iter().take(2) {
+            if let Some(u) = resolve_asset_url(&cfg.url, &declared) {
+                sitemap_urls.push(u);
+            }
+        }
+    }
+    let mut default_sitemap = cfg.url.clone();
+    default_sitemap.path = "/sitemap.xml".into();
+    default_sitemap.params.clear();
+    if !sitemap_urls.iter().any(|u| u.path == "/sitemap.xml") {
+        sitemap_urls.push(default_sitemap);
+    }
+    let mut sitemap_seeds = 0usize;
+    for sitemap in sitemap_urls {
+        if let Ok(xml) = scanner.fetch_page_with_headers(&sitemap, headers) {
+            // A sitemap index points at child sitemaps, not pages:
+            // expand one level (max 5 children) instead of crawling XML.
+            let mut docs = vec![xml];
+            if is_sitemap_index(&docs[0]) {
+                let children: Vec<Url> = sitemap_locs(&docs[0])
+                    .into_iter()
+                    .take(5)
+                    .filter_map(|loc| resolve_asset_url(&cfg.url, &loc))
+                    .collect();
+                docs.clear();
+                for child in children {
+                    if let Ok(child_xml) = scanner.fetch_page_with_headers(&child, headers) {
+                        if !is_sitemap_index(&child_xml) {
+                            docs.push(child_xml);
+                        }
+                    }
+                }
+            }
+            for loc in docs.iter().flat_map(|d| sitemap_locs(d)) {
+                if sitemap_seeds >= 50 {
+                    break;
+                }
+                sitemap_seeds += 1;
+                if let Some(next) = resolve_url(&cfg.url, &loc) {
+                    if is_dangerous_path(&next.path) {
+                        continue;
+                    }
+                    if visited.insert(url_key(&next)) {
+                        let prio = crawl_priority(&next, 1);
+                        queue.push((prio, seq, next, 1));
+                        seq += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    while !queue.is_empty() {
+        let best = queue
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1 .0.cmp(&b.1 .0).then(b.1 .1.cmp(&a.1 .1)))
+            .map(|(i, _)| i)
+            .unwrap();
+        let (_, _, page, depth) = queue.remove(best);
         if pages.len() >= cfg.crawl_max_pages {
             break;
         }
@@ -307,9 +574,13 @@ pub(crate) fn crawl_with_headers(
             Err(_) => continue,
         };
         pages.push((page.clone(), html.clone()));
+        // Relative links/actions resolve against <base href> when present.
+        let effective_base = extract_base_href(&html)
+            .and_then(|href| resolve_url(&page, &href))
+            .unwrap_or_else(|| page.clone());
 
-        // The seed / page itself may carry query parameters.
-        if !page.params.is_empty() {
+        // The seed / page itself may carry query or path parameters.
+        {
             for param in target_params_for(&page, &None) {
                 let sig = format!("GET {} {}", url_key(&page), param.name);
                 if task_sigs.insert(sig) {
@@ -328,7 +599,7 @@ pub(crate) fn crawl_with_headers(
             let action_url = if form.action.is_empty() {
                 Some(page.clone())
             } else {
-                resolve_url(&page, &form.action)
+                resolve_url(&effective_base, &form.action)
             };
             let Some(action_url) = action_url else {
                 continue;
@@ -403,9 +674,14 @@ pub(crate) fn crawl_with_headers(
 
         if depth < cfg.crawl_depth {
             for href in extract_links(&html) {
-                if let Some(next) = resolve_url(&page, &href) {
+                if let Some(next) = resolve_url(&effective_base, &href) {
+                    if is_dangerous_path(&next.path) {
+                        continue;
+                    }
                     if visited.insert(url_key(&next)) {
-                        queue.push_back((next, depth + 1));
+                        let prio = crawl_priority(&next, depth + 1);
+                        queue.push((prio, seq, next, depth + 1));
+                        seq += 1;
                     }
                 }
             }
@@ -455,5 +731,59 @@ mod tests {
         assert!(resolve_url(&base, "mailto:a@example.test").is_none());
         assert!(resolve_url(&base, "/style.css").is_none());
         assert!(resolve_url(&base, "#frag").is_none());
+    }
+
+    #[test]
+    fn templates_collapse_ids_and_priority_ranks_hot_urls() {
+        let a = parse_url("http://127.0.0.1:18080/products/1").unwrap();
+        let b = parse_url("http://127.0.0.1:18080/products/999?page=3").unwrap();
+        assert_eq!(url_template(&a), "/products/{id}");
+        assert_eq!(url_template(&b), "/products/{id}?page");
+        let search = parse_url("http://127.0.0.1:18080/search?q=books").unwrap();
+        let page = parse_url("http://127.0.0.1:18080/catalog?page=2").unwrap();
+        let plain = parse_url("http://127.0.0.1:18080/about").unwrap();
+        assert!(crawl_priority(&search, 1) > crawl_priority(&page, 1));
+        assert!(crawl_priority(&page, 1) < crawl_priority(&plain, 1) + 50);
+        assert!(is_dangerous_path("/account/logout"));
+        assert!(is_dangerous_path("/admin/users/3/delete"));
+        assert!(!is_dangerous_path("/products/3"));
+        // Path parameters are testable, route names are not.
+        let params = path_target_params(&a);
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0].value, "1");
+        assert_eq!(params[0].leaf, "product_id");
+        assert!(matches!(params[0].location, Location::Path(2)));
+        // Select fields are parsed with their first option value.
+        let forms = parse_forms(
+            r#"<form action="/invoices"><select name="sort"><option value="createdAt">date</option></select></form>"#,
+        );
+        assert_eq!(forms[0].fields[0].0, "sort");
+        assert_eq!(forms[0].fields[0].1, "createdAt");
+        assert!(is_testable_input("select"));
+        // robots/sitemap seeding helpers.
+        assert_eq!(
+            robots_sitemaps("User-agent: *\nSitemap: http://x/sitemap.xml\n"),
+            ["http://x/sitemap.xml"]
+        );
+        assert_eq!(
+            sitemap_locs("<url><loc>http://x/a</loc></url><loc>http://x/b</loc>"),
+            ["http://x/a", "http://x/b"]
+        );
+        // Entities in hrefs/locs decode, <base> is honored, index detected.
+        assert_eq!(
+            extract_links(r#"<a href="/search?q=a&amp;sort=id">s</a>"#),
+            ["/search?q=a&sort=id"]
+        );
+        assert_eq!(html_unescape("a&#39;b&#x27;c&amp;d"), "a'b'c&d");
+        assert_eq!(
+            sitemap_locs("<loc>http://x/s?q=a&amp;sort=id</loc>"),
+            ["http://x/s?q=a&sort=id"]
+        );
+        assert_eq!(
+            extract_base_href(r#"<head><base href="/app/"></head>"#).as_deref(),
+            Some("/app/")
+        );
+        assert!(is_sitemap_index("<sitemapindex><sitemap/></sitemapindex>"));
+        assert!(!is_sitemap_index("<urlset><url/></urlset>"));
     }
 }

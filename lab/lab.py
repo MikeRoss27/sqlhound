@@ -12,7 +12,7 @@ import sqlite3
 import ssl
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -117,6 +117,20 @@ class Handler(BaseHTTPRequestHandler):
         if marker in q:
             time.sleep(2)
         return self.send_json(200, {"count": 1, "results": ["apple"]})
+
+    def product(self, pid):
+        """Real SQLite REST id surface: numeric path parameter."""
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE products (id INTEGER, name TEXT)")
+        db.executemany("INSERT INTO products VALUES (?, ?)",
+                       [(1, "apple"), (2, "banana"), (3, "orange")])
+        try:
+            rows = db.execute(
+                f"SELECT name FROM products WHERE id={pid}").fetchall()
+        except sqlite3.Error as exc:
+            return self.send_json(500, {"error": f"SQL syntax error: {exc}"})
+        names = [r[0] for r in rows]
+        return self.send_json(200, {"count": len(names), "results": names})
 
     def invoices(self, sort):
         sort = str(sort)
@@ -432,6 +446,21 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"count": 3, "results": ["alpha", "beta", "gamma"], **volatile})
 
     def route(self, path, params, cookie=""):
+        if path == "/robots.txt":
+            host = self.headers.get("Host", "127.0.0.1")
+            return self.send_html(
+                f"User-agent: *\nDisallow: /hidden-search\n"
+                f"Sitemap: http://{host}/sitemap.xml\n")
+        if path == "/sitemap.xml":
+            host = self.headers.get("Host", "127.0.0.1")
+            return self.send_html(
+                f"<urlset><url><loc>http://{host}/hidden-search?q=books</loc></url></urlset>")
+        if path == "/hidden-search":
+            return self.search(params.get("q", ""))
+        if path.startswith("/products/"):
+            return self.product(unquote(path.rsplit("/", 1)[-1]))
+        if path == "/account/logout":
+            return self.send_html("<html><body>Logged out.</body></html>")
         if path in ("/dynamic-search", "/api/dynamic-search"):
             return self.dynamic_search(params.get("q", ""))
         if path == "/api/profile":
@@ -564,6 +593,16 @@ async function invoices() {
               <a href="https://example.com/external?q=books">External</a>
               <a href="mailto:alice@example.test">Mail</a>
               <a href="/style.css">CSS</a>
+              <a href="/products/1">Product 1</a>
+              <a href="/products/2">Product 2</a>
+              <a href="/products/3">Product 3</a>
+              <a href="/catalog?page=2">Page 2</a>
+              <a href="/catalog?page=3">Page 3</a>
+              <a href="/account/logout">Logout</a>
+              <form action="/invoices" method="get">
+                <select name="sort"><option value="createdAt">date</option>
+                <option value="total">total</option></select>
+              </form>
             </body></html>''')
         if path == "/catalog":
             return self.send_html('''<html><body>

@@ -87,9 +87,19 @@ impl<'a> Scanner<'a> {
                 query[idx] = (key.clone(), value.clone());
             }
         }
+        let mut path = self.cur_url.path.clone();
+        if let Some((param, value)) = override_param {
+            if let Location::Path(idx) = param.location {
+                let mut segments: Vec<String> = path.split('/').map(|s| s.to_string()).collect();
+                if idx < segments.len() {
+                    segments[idx] = url_encode(value);
+                    path = segments.join("/");
+                }
+            }
+        }
         let mut url = format!(
             "{}://{}:{}{}",
-            self.cur_url.scheme, self.cur_url.host, self.cur_url.port, self.cur_url.path
+            self.cur_url.scheme, self.cur_url.host, self.cur_url.port, path
         );
         if !query.is_empty() {
             url.push('?');

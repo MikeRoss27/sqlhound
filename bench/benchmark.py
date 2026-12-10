@@ -151,8 +151,10 @@ def scenarios() -> list[Scenario]:
                            "Host: {host}\n\n",
             },
         ),
+        Scenario("crawl", ["crawl", "{base}/"], "aggregate",
+                 expect_likely=5, expect_clean=3),
         Scenario("discover", ["discover", "{base}/"], "aggregate",
-                 expect_likely=9, expect_clean=4),
+                 expect_likely=11, expect_clean=5),
         Scenario(
             "canary-multi-identity",
             ["canary", "{base}/", "-b", "session=user-session",

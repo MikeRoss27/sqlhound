@@ -4,7 +4,7 @@
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.10.0 · differential SQLi detection, no extraction
+  sqlhound 1.11.0 · differential SQLi detection, no extraction
 ```
 
 Scanner de détection SQLi en Rust, pensé pour les surfaces modernes et la réduction des faux positifs. Contrairement aux scanners blind classiques centrés sur l'extraction, sqlhound cherche d'abord un **oracle différentiel reproductible**.
@@ -25,7 +25,7 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 - **Découverte de surface API** (`--api-discovery`, implique `--crawl`) : bundles JS same-origin (plafond 20 scripts, 2 Mo scannés par bundle) et scripts inline minés pour les endpoints `/api/…` (constantes `${API_BASE}`, templates de query, `fetch`/`axios` GET et POST JSON via `JSON.stringify`), documents **OpenAPI JSON** référencés ou aux emplacements standards (`/openapi.json`, `/swagger.json`, `/api/openapi.json`, `/v3/api-docs` ; paramètres query/path, corps JSON/form construits depuis les schémas, `$ref` locaux résolus, DELETE jamais sondé), et **introspection GraphQL** sur les endpoints référencés ou standards (`/graphql`, `/api/graphql`) : un document de requête généré par champ query portant un argument chaîne, sondé en **inline** dans l'AST. Tâches dédupliquées contre le crawl classique, provenance dans chaque finding (`via js-bundle`, `via openapi`, `via graphql-introspection`), compteurs de découverte dans la ligne `mode`
 - **Graphe de canaris automatique** (`--canary-graph`, opt-in car il **écrit** des données) : crawl same-origin, plantation d'un marqueur unique `shcanary…` dans chaque champ texte/textarea de formulaire POST découvert (jamais password/file/hidden/CSRF, jamais de GET d'écriture, plafond 20 champs), re-crawl des pages pour construire les arêtes store -> trigger (la page du formulaire est exclue : un ré-écho immédiat n'est pas un signal), puis matrice second-order benign/true/false/error automatique sur chaque arête, canaris distincts par variante et par répétition (`--repeats`), variantes error plantées en dernier et une seule fois car un quote stocké peut empoisonner une page listing partagée. Confirmé (90, ou 100 avec différentiel d'erreur) seulement si benign+true ressortent et false disparaît à chaque répétition ; false qui ressort = traitement littéral, score 0 ; benign absent = inconclusif. Implique `--crawl` mais ne lance pas les sondes classiques ; **multi-identité** : les stores utilisent toujours l'identité de base (`--cookie`/`--header`), et avec `--so-trigger-cookie`/`--so-trigger-header` les pages trigger sont aussi re-crawlées et confirmées sous cette identité alternée (typiquement admin, credentials de base retirés, jamais mélangés). Chaque arête est taguée `as base`/`as trigger` ; une même page trigger au corps identique sous les deux identités n'est confirmée qu'une fois (dédup rapportée), un corps différent garde les deux arêtes
 - **Oracle adaptatif** : inférence du contexte SQL (string/numeric/identifier) depuis le nom, la valeur et la sonde quote, contexte inféré sondé en premier, arrêt dès confirmation reproductible, autres contextes sautés, confiance chiffrée et requêtes par paramètre rapportées
-- **Crawler** (`--crawl`) : BFS same-origin, liens avec query et formulaires HTML GET/POST, déduplication par signature endpoint+paramètres, champs CSRF préservés mais non testés, password/file/checkbox ignorés
+- **Crawler** (`--crawl`, algo : [docs/crawler.md](docs/crawler.md)) : file prioritaire same-origin amorcée par l'URL, `robots.txt` et `sitemap.xml` ; templates d'URL (`/products/{id}`) contre l'explosion pagination/catalogue ; score de priorité (paramètres chauds, chemins search/api/admin, pagination dépriorisée) ; paramètres de **path** REST testés (`/products/42`), liens query, formulaires HTML GET/POST dont les `<select>`, déduplication par template+paramètre, endpoints dangereux jamais suivis (logout/delete/remove), champs CSRF préservés mais non testés, password/file/checkbox ignorés
 - HTTP et **HTTPS** (rustls, vérification de certificat par défaut)
 - Paramètres GET query, **POST form** (`--form-body`) et **POST JSON imbriqué** (`--json-body`)
 - JSON récursif : objets et tableaux sondés par chemin (`filter.q`, `options.sort`, `items[0].name`), profondeur et nombre de champs plafonnés
@@ -69,7 +69,7 @@ Sortie pensée pour le terminal et les scripts :
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.10.0 · differential SQLi detection, no extraction
+  sqlhound 1.11.0 · differential SQLi detection, no extraction
   target  GET http://127.0.0.1:18080/search
   mode    command=scan tasks=1 repeats=2 delay=150ms orm=off timing=off
 
@@ -210,7 +210,7 @@ Résultat attendu sur le lab : `search` et `invoices` produisent un oracle repro
 
 ## Benchmark
 
-`bench/benchmark.py` rejoue 22 scénarios ground-truth contre le lab (lab frais par scénario) et mesure recall, faux positifs et coût en requêtes : **22/22, recall 13/13, 0 faux positif sur 7 surfaces safe, 597 requêtes**. Résultats et limites honnêtes (benchmark interne, pas une comparaison externe à sqlmap/Ghauri) : [docs/benchmark.md](docs/benchmark.md).
+`bench/benchmark.py` rejoue 33 scénarios ground-truth contre le lab (lab frais par scénario) et mesure recall, faux positifs et coût en requêtes : **33/33, recall 21/21, 0 faux positif sur 9 surfaces safe, 1008 requêtes**. Résultats internes : [docs/benchmark.md](docs/benchmark.md) ; comparaison externe DVWA/WebGoat/Juice Shop face à sqlmap et Ghauri : [docs/external-benchmark.md](docs/external-benchmark.md).
 
 ## Roadmap
 

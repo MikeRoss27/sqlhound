@@ -181,7 +181,7 @@ pub(crate) fn build_json_report(
 ) -> Value {
     serde_json::json!({
         "tool": "sqlhound",
-        "version": "1.10.0",
+        "version": "1.11.0",
         "command": command,
         "target": target,
         "requests": requests,

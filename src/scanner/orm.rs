@@ -88,7 +88,7 @@ pub(crate) fn orm_probe_pairs(param: &TargetParam) -> Vec<OrmPair> {
                 });
             }
         }
-        Location::GraphQLInline(_, _) => {
+        Location::GraphQLInline(_, _) | Location::Path(_) => {
             // A typed GraphQL argument cannot become an operator object
             // without changing the document shape; no ORM pairs here.
         }
