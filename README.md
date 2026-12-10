@@ -63,7 +63,13 @@ sqlhound doctor
 
 ## How it works
 
-![How sqlhound works: target, crawler and API discovery, differential oracle, replayable proof](docs/assets/how-it-works.webp)
+```mermaid
+flowchart LR
+    A[Target URL] --> B[Crawler + API Discovery]
+    B --> C[Differential Oracle A/B/A/B]
+    C --> D[Replayable Proof]
+    C -.-> E[GraphQL · ORM leak · Second-order · Multi-identity]
+```
 
 1. 🎯 **Surface discovery** — crawler with URL templates and priority
    frontier, JS bundle mining, OpenAPI, GraphQL introspection, SPA routes.
