@@ -7,7 +7,7 @@ pub(crate) fn run() {
     let cfg = match parse_args() {
         Ok(c) => c,
         Err(e) => {
-            if e.starts_with("sqlhound 1.7.0") {
+            if e.contains("\nUSAGE:") {
                 eprintln!("{e}");
             } else {
                 eprintln!("error: {e}");

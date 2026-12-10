@@ -2,3 +2,5 @@
 __pycache__/
 *.pyc
 /report-*.md
+/bench/results.json
+/bench/external/

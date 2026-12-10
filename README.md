@@ -1,4 +1,11 @@
-# sqlhound
+```text
+   _____ ____  __     __  ______  __  __ _   __ ____
+  / ___// __ \/ /    / / / / __ \/ / / / | / / __ \
+  \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
+ ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
+/____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
+  sqlhound 1.8.0 · differential SQLi detection, no extraction
+```
 
 Scanner de détection SQLi en Rust, pensé pour les surfaces modernes et la réduction des faux positifs. Contrairement aux scanners blind classiques centrés sur l'extraction, sqlhound cherche d'abord un **oracle différentiel reproductible**.
 
@@ -29,7 +36,7 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 - **GraphQL** via `--graphql-query` + `--graphql-variables` (+ `--graphql-operation-name`) : les variables scalaires, y compris imbriquées (`variables.filter.q`), **et les arguments chaîne inline** du document (`search(q: "books")`, y compris objets/listes imbriqués) sont sondés ; le littéral inline est remplacé en place, le reste du document est préservé. Les définitions de variables et arguments de directives ne sont pas confondus avec des arguments de champ. Une enveloppe GraphQL passée en `--json-body` ou importée via `--request-file` est détectée automatiquement. Les filtres relationnels ORM s'insèrent dans `variables` par défaut
 - **Canaris multi-tenant ORM** via `--orm-cross-canary 'customer.email=bob@example.test'` : depuis ta session, filtrer par le canari de l'autre tenant. Confirmé (score 90) seulement si le filtre est interprété, la réponse cross est non vide de façon reproductible et distincte de la baseline ; si le scope tenant tient, score 30. `--tenant-b-cookie` / `--tenant-b-header` ajoutent le contrôle symétrique depuis la seconde identité (les credentials du tenant A sont retirés)
 - **Second-order avec canaris** via `--so-store-file` (template contenant `{{payload}}`) et `--so-trigger-file` (template contenant `{{canary}}`) : matrice benign/true/false/error, canari distinct par variante, trigger scopé par canari, `--so-wait-ms` et `--so-poll` pour les jobs async, `--so-trigger-cookie/header` pour une identité admin distincte. Confirmé seulement si le marqueur benign et true reviennent dans le trigger et que le false le fait disparaître, de façon reproductible. Le trigger doit ré-échoer le marqueur (rapport, export, listing)
-- Paires booléennes en contexte chaîne et numérique
+- Paires booléennes en contexte chaîne et numérique, plus fermetures de contexte (`LIKE '%…%'`, parenthèses, commentaire) quand la sonde quote produit une erreur SQL mais que la paire simple ne confirme pas — le cas Juice Shop search
 - Différentiels d'erreur SQL (signal faible seul)
 - Identifiants dynamiques : `sort`, `orderBy`, `groupBy`, `column`, `metric`, `dimension`
 - Oracle d'ordre conditionnel sur les paramètres de tri
@@ -42,7 +49,7 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 - **Timing robuste**, uniquement avec `--allow-timing` : échantillonnage entrelacé AB/BA, au moins 3 paires, verdict par delta médian ≥ 1s + séparation complète + z-score robuste basé MAD ≥ 4 ; delta sans séparation = signal faible explicite
 - Score, verdict et rapport Markdown
 
-## Ce que v1.7 ne fait pas
+## Ce que v1.8 ne fait pas
 
 - Pas d'extraction de données
 - Second-order en contexte chaîne uniquement ; GraphQL inline limité aux arguments chaîne (un argument Int/Float/Boolean/enum ne peut pas porter de payload sans casser le typage), mutations GraphQL jamais sondées par la découverte, introspection désactivée = pas de tâches GraphQL découvertes
@@ -56,7 +63,12 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 Sortie pensée pour le terminal et les scripts :
 
 ```text
-sqlhound 1.7.0 — differential SQLi detection, no extraction
+   _____ ____  __     __  ______  __  __ _   __ ____
+  / ___// __ \/ /    / / / / __ \/ / / / | / / __ \
+  \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
+ ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
+/____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
+  sqlhound 1.8.0 · differential SQLi detection, no extraction
   target  GET http://127.0.0.1:18080/search
   mode    command=scan tasks=1 repeats=2 delay=150ms orm=off timing=off
 
@@ -195,6 +207,11 @@ cargo run -- scan https://127.0.0.1:18443/api/search \
 
 Résultat attendu sur le lab : `search` et `invoices` produisent un oracle reproductible en GET, POST JSON, JSON imbriqué, POST form et GraphQL ; `orm-search` n'est détecté qu'avec `--orm-probes` ; `orders` n'est détecté qu'avec `--orm-relation` ; `private-search` exige le cookie `session=lab-session` (score 100 avec, 0 sans) ; `tenant-orders` confirme le cross-tenant (score 90, symétrique avec `--tenant-b-cookie`) et `tenant-orders-safe` montre un scope qui tient (score 30) ; le second-order confirme à 100 sur `/admin/report` et reste à 0 sur `/admin/report-safe` ; `dynamic-search` (contenu volatile) confirme à 100 via clustering et le timing `--allow-timing` confirme sur `search`, pas sur `safe` ; `safe`, `orm-safe` et `orders-safe` ne produisent pas de signal. Le graphe de canaris (`--url http://127.0.0.1:18080/ --canary-graph`, lab frais) découvre tout seul l'arête `name [POST /profile -> GET /admin/report-page]` et la confirme à 100 (benign/true présents, false absent, error 500), tandis que l'arête vers `/admin/report-safe-page` reste à 0 (traitement littéral) ; 48 requêtes, exit 3. En multi-identité (`--cookie 'session=user-session' --so-trigger-cookie 'session=admin-session'`, lab frais), l'arête `name [POST /profile -> GET /admin/private-report-page as trigger]` — invisible en base (401) — est découverte et confirmée à 100, les 2 arêtes publiques identiques sous les deux identités sont dédupliquées, soit 3 findings, 2 LIKELY, 1 CLEAN, 71 requêtes à `--delay-ms 1`. Le crawl classique couvre désormais 9 pages et 5 tâches (3 LIKELY, 2 CLEAN dont le champ `name` du profil, 57 requêtes) depuis l'ajout des pages profil/rapports. La découverte API (`--url http://127.0.0.1:18080/ --api-discovery`, lab frais) ajoute 8 tâches aux 5 du crawl : 2 via le bundle JS (`/api/search`, `/api/invoices`), 3 via OpenAPI (`/api/dynamic-search`, `filter.q` sur `/api/nested-search`, `/api/safe` clean) et 3 via l'introspection GraphQL en inline (`search.q`, `invoices.sort`, `safe.q` clean), soit 13 findings, 9 LIKELY, 4 CLEAN, 136 requêtes à `--delay-ms 1`, exit 3. Lab frais recommandé entre scénarios : les enregistrements stockés s'accumulent et une variante error (ou les sondes du crawl classique dans le champ profil) empoisonne `/admin/report-page` pour les runs suivants du même processus.
 
+## Benchmark
+
+`bench/benchmark.py` rejoue 22 scénarios ground-truth contre le lab (lab frais par scénario) et mesure recall, faux positifs et coût en requêtes : **22/22, recall 13/13, 0 faux positif sur 7 surfaces safe, 597 requêtes**. Résultats et limites honnêtes (benchmark interne, pas une comparaison externe à sqlmap/Ghauri) : [docs/benchmark.md](docs/benchmark.md).
+
 ## Roadmap
 
-5. Intégration possible comme module de probes actives dans RevWeb
+1. Benchmark externe : DVWA, WebGoat, Juice Shop et apps par stack, recall/faux positifs/requêtes face à sqlmap et Ghauri, dans le format de `bench/`
+2. Intégration possible comme module de probes actives dans RevWeb

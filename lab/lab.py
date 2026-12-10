@@ -8,6 +8,7 @@ import argparse
 from html import escape
 import json
 import re
+import sqlite3
 import ssl
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -40,6 +41,37 @@ class Handler(BaseHTTPRequestHandler):
         if "'" in q or '"' in q:
             return self.send_json(500, {"error": "You have an error in your SQL syntax near quote"})
         return self.send_json(200, {"count": 3, "results": ["alpha", "beta", "gamma"]})
+
+    def like_search(self, q, safe):
+        """Real SQLite LIKE search, Juice Shop shape:
+        ((name LIKE '%q%' OR description LIKE '%q%') AND deletedAt IS NULL).
+        Plain ' AND '1'='1 pairs never close this context."""
+        db = sqlite3.connect(":memory:")
+        db.execute(
+            "CREATE TABLE products (name TEXT, description TEXT, deletedAt TEXT)"
+        )
+        db.executemany(
+            "INSERT INTO products VALUES (?, ?, NULL)",
+            [
+                ("Apple Juice", "classic"),
+                ("Apple Pomace", "pressings"),
+                ("Orange Juice", "citrus"),
+            ],
+        )
+        try:
+            if safe:
+                rows = db.execute(
+                    "SELECT name FROM products WHERE ((name LIKE ? OR description LIKE ?) AND deletedAt IS NULL) ORDER BY name",
+                    (f"%{q}%", f"%{q}%"),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    f"SELECT name FROM products WHERE ((name LIKE '%{q}%' OR description LIKE '%{q}%') AND deletedAt IS NULL) ORDER BY name"
+                ).fetchall()
+        except sqlite3.Error as exc:
+            return self.send_json(500, {"error": f"SQL syntax error: {exc}"})
+        names = [r[0] for r in rows]
+        return self.send_json(200, {"count": len(names), "results": names})
 
     def invoices(self, sort):
         sort = str(sort)
@@ -392,6 +424,10 @@ class Handler(BaseHTTPRequestHandler):
             params = {**params, "sort": params["options"]["sort"]}
         if path in ("/search", "/api/search", "/api/nested-search"):
             return self.search(params.get("q", ""))
+        if path == "/like-search":
+            return self.like_search(params.get("q", ""), safe=False)
+        if path == "/like-safe":
+            return self.like_search(params.get("q", ""), safe=True)
         if path in ("/invoices", "/api/invoices", "/api/nested-invoices"):
             return self.invoices(params.get("sort", "createdAt"))
         if path == "/api/orm-search":

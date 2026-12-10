@@ -114,29 +114,7 @@ impl<'a> Scanner<'a> {
 
         // 2) Adaptive oracle: probe the inferred context first, stop at
         // the first reproducible confirmation, skip the other contexts.
-        let string_pair = (
-            "boolean/string",
-            format!("{value}' AND '1'='1"),
-            format!("{value}' AND '1'='2"),
-            70,
-        );
-        let numeric_pair = (
-            "boolean/numeric",
-            format!("{value} AND 1=1"),
-            format!("{value} AND 1=2"),
-            70,
-        );
-        let order_pair = (
-            "identifier/order-oracle",
-            format!("(CASE WHEN 1=1 THEN {value} ELSE id END)"),
-            format!("(CASE WHEN 1=2 THEN {value} ELSE id END)"),
-            70,
-        );
-        let candidates: Vec<(&str, String, String, i32)> = match context {
-            SqlContext::Str => vec![string_pair, numeric_pair],
-            SqlContext::Numeric => vec![numeric_pair, string_pair],
-            SqlContext::Identifier => vec![order_pair, string_pair, numeric_pair],
-        };
+        let candidates = oracle_candidates(context, &value, quote_error);
         let mut confirmed_label: Option<&str> = None;
         let mut skipped: Vec<&str> = Vec::new();
         for (label, t, f, points) in &candidates {
@@ -256,5 +234,108 @@ impl<'a> Scanner<'a> {
             self.requests - requests_before
         ));
         Ok(finding)
+    }
+}
+
+/// Ordered boolean/order oracle candidates for a context. The inferred
+/// context goes first; the scanner stops at the first confirmation.
+///
+/// When the quote probe produced a SQL error but the plain string pair
+/// cannot confirm, closing-context pairs follow: the value may sit
+/// inside `LIKE '%...%'`, parentheses, or trailing syntax that a plain
+/// `' AND '1'='1` never closes (Juice Shop search is the canonical
+/// case: `((name LIKE '%q%' OR ...) AND ...)` needs `%')) AND 1=1-- `).
+/// Gated on the error differential so safe surfaces pay no extra
+/// requests.
+pub(crate) fn oracle_candidates(
+    context: SqlContext,
+    value: &str,
+    quote_error: bool,
+) -> Vec<(&'static str, String, String, i32)> {
+    let string_pair = (
+        "boolean/string",
+        format!("{value}' AND '1'='1"),
+        format!("{value}' AND '1'='2"),
+        70,
+    );
+    let numeric_pair = (
+        "boolean/numeric",
+        format!("{value} AND 1=1"),
+        format!("{value} AND 1=2"),
+        70,
+    );
+    let order_pair = (
+        "identifier/order-oracle",
+        format!("(CASE WHEN 1=1 THEN {value} ELSE id END)"),
+        format!("(CASE WHEN 1=2 THEN {value} ELSE id END)"),
+        70,
+    );
+    let closing_pairs = [
+        (
+            "boolean/like-paren",
+            format!("{value}%')) AND 1=1-- "),
+            format!("{value}%')) AND 1=2-- "),
+            70,
+        ),
+        (
+            "boolean/like",
+            format!("{value}%' AND 1=1-- "),
+            format!("{value}%' AND 1=2-- "),
+            70,
+        ),
+        (
+            "boolean/paren",
+            format!("{value}') AND 1=1-- "),
+            format!("{value}') AND 1=2-- "),
+            70,
+        ),
+        (
+            "boolean/comment",
+            format!("{value}' AND 1=1-- "),
+            format!("{value}' AND 1=2-- "),
+            70,
+        ),
+    ];
+    match context {
+        SqlContext::Str => {
+            let mut v = vec![string_pair, numeric_pair];
+            if quote_error {
+                v.extend(closing_pairs);
+            }
+            v
+        }
+        SqlContext::Numeric => vec![numeric_pair, string_pair],
+        SqlContext::Identifier => vec![order_pair, string_pair, numeric_pair],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_pairs_only_after_quote_error() {
+        let plain: Vec<_> = oracle_candidates(SqlContext::Str, "apple", false)
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(plain, ["boolean/string", "boolean/numeric"]);
+
+        let closing = oracle_candidates(SqlContext::Str, "apple", true);
+        let labels: Vec<_> = closing.iter().map(|c| c.0).collect();
+        assert_eq!(
+            labels,
+            [
+                "boolean/string",
+                "boolean/numeric",
+                "boolean/like-paren",
+                "boolean/like",
+                "boolean/paren",
+                "boolean/comment",
+            ]
+        );
+        // Juice Shop search shape: LIKE '%q%' inside double parentheses.
+        assert_eq!(closing[2].1, "apple%')) AND 1=1-- ");
+        assert_eq!(closing[2].2, "apple%')) AND 1=2-- ");
     }
 }

@@ -79,13 +79,7 @@ impl Ui {
         if self.json || self.quiet {
             return;
         }
-        println!(
-            "{}",
-            self.paint(
-                "1",
-                "sqlhound 1.7.0 — differential SQLi detection, no extraction"
-            )
-        );
+        println!("{}", self.paint("1;36", BANNER));
         println!("  {:<7} {method} {target}", "target");
         println!("  {:<7} {mode}", "mode");
         println!();
@@ -187,7 +181,7 @@ pub(crate) fn build_json_report(
 ) -> Value {
     serde_json::json!({
         "tool": "sqlhound",
-        "version": "1.7.0",
+        "version": "1.8.0",
         "command": command,
         "target": target,
         "requests": requests,

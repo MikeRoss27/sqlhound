@@ -110,8 +110,20 @@ pub(crate) const CLI_BOOLEAN_FLAGS: &[&str] = &[
     "--no-color",
 ];
 
+pub(crate) const BANNER: &str = r#"   _____ ____  __     __  ______  __  __ _   __ ____
+  / ___// __ \/ /    / / / / __ \/ / / / | / / __ \
+  \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
+ ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
+/____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
+  sqlhound 1.8.0 · differential SQLi detection, no extraction"#;
+
 pub(crate) fn usage() -> &'static str {
-    r#"sqlhound 1.7.0 — differential SQLi detection, no extraction
+    r#"   _____ ____  __     __  ______  __  __ _   __ ____
+  / ___// __ \/ /    / / / / __ \/ / / / | / / __ \
+  \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
+ ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
+/____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
+  sqlhound 1.8.0 · differential SQLi detection, no extraction
 
 USAGE:
   sqlhound <COMMAND> [OPTIONS]
@@ -411,7 +423,7 @@ pub(crate) fn preprocess_cli_args(raw: Vec<String>) -> Result<CliAction, String>
                     },
                 };
             }
-            "version" => return Ok(CliAction::Print("sqlhound 1.7.0".to_string())),
+            "version" => return Ok(CliAction::Print("sqlhound 1.8.0".to_string())),
             "completions" => {
                 let shell = args
                     .get(1)
@@ -497,7 +509,7 @@ mod tests {
             CliAction::Run(_, _) => panic!("expected print"),
         }
         match preprocess_cli_args(vec!["version".into()]).unwrap() {
-            CliAction::Print(text) => assert_eq!(text, "sqlhound 1.7.0"),
+            CliAction::Print(text) => assert_eq!(text, "sqlhound 1.8.0"),
             CliAction::Run(_, _) => panic!("expected print"),
         }
         for shell in ["bash", "zsh", "fish"] {
@@ -508,5 +520,7 @@ mod tests {
         assert!(shell_completions("powershell").is_err());
         assert!(command_usage(CommandKind::SecondOrder).contains("--store"));
         assert!(usage().contains("COMMANDS:"));
+        assert!(usage().starts_with(BANNER));
+        assert!(BANNER.lines().all(|l| l.chars().count() <= 72));
     }
 }

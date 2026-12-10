@@ -73,7 +73,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("sqlhound 1.7.0");
+                println!("sqlhound 1.8.0");
                 std::process::exit(0);
             }
             "--url" | "-u" => {
