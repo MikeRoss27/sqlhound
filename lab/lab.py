@@ -73,6 +73,51 @@ class Handler(BaseHTTPRequestHandler):
         names = [r[0] for r in rows]
         return self.send_json(200, {"count": len(names), "results": names})
 
+    def deep_search(self, kind, q):
+        """Real SQLite surfaces for --deep payload families:
+        or-search (non-matching baseline), dq-search (double-quoted
+        context), waf-search (space-AND/OR filter, comment-space passes)."""
+        if kind == "waf" and (" AND " in q or " OR " in q):
+            return self.send_json(403, {"error": "blocked by WAF"})
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE products (name TEXT)")
+        db.executemany(
+            "INSERT INTO products VALUES (?)",
+            [("apple",), ("banana",), ("orange",)],
+        )
+        template = {
+            "or": "SELECT name FROM products WHERE name='{q}'",
+            "dq": 'SELECT name FROM products WHERE name="{q}"',
+            "waf": "SELECT name FROM products WHERE name='{q}'",
+        }[kind]
+        try:
+            rows = db.execute(template.format(q=q)).fetchall()
+        except sqlite3.Error as exc:
+            return self.send_json(500, {"error": f"SQL syntax error: {exc}"})
+        names = [r[0] for r in rows]
+        return self.send_json(200, {"count": len(names), "results": names})
+
+    def timing_search(self, kind, q):
+        """Per-DBMS timing surfaces. pg/mssql simulated by marker,
+        sqlite is real: the payload's RANDOMBLOB expression does the
+        work inside a real query."""
+        if kind == "sqlite":
+            db = sqlite3.connect(":memory:")
+            db.execute("CREATE TABLE products (name TEXT)")
+            db.execute("INSERT INTO products VALUES ('apple')")
+            try:
+                rows = db.execute(
+                    f"SELECT name FROM products WHERE name='{q}'"
+                ).fetchall()
+            except sqlite3.Error as exc:
+                return self.send_json(500, {"error": f"SQL syntax error: {exc}"})
+            names = [r[0] for r in rows]
+            return self.send_json(200, {"count": len(names), "results": names})
+        marker = {"pg": "pg_sleep(2)", "mssql": "WAITFOR DELAY '0:0:2'"}[kind]
+        if marker in q:
+            time.sleep(2)
+        return self.send_json(200, {"count": 1, "results": ["apple"]})
+
     def invoices(self, sort):
         sort = str(sort)
         rows = [
@@ -428,6 +473,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.like_search(params.get("q", ""), safe=False)
         if path == "/like-safe":
             return self.like_search(params.get("q", ""), safe=True)
+        if path in ("/or-search", "/dq-search", "/waf-search"):
+            return self.deep_search(path[1:-7], params.get("q", ""))
+        if path in ("/timing-pg", "/timing-mssql", "/timing-sqlite"):
+            return self.timing_search(path[len("/timing-"):], params.get("q", ""))
         if path in ("/invoices", "/api/invoices", "/api/nested-invoices"):
             return self.invoices(params.get("sort", "createdAt"))
         if path == "/api/orm-search":

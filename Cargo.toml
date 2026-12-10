@@ -1,6 +1,6 @@
 [package]
 name = "sqlhound"
-version = "1.8.0"
+version = "1.10.0"
 edition = "2021"
 description = "Differential SQL injection detection scanner focused on modern surfaces and false-positive reduction"
 license = "MIT"

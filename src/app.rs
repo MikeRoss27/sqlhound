@@ -100,12 +100,13 @@ pub(crate) fn run() {
         )
     } else {
         format!(
-            "command={} tasks={total} repeats={} delay={}ms orm={} timing={}{}",
+            "command={} tasks={total} repeats={} delay={}ms orm={} timing={} deep={}{}",
             cfg.command.name(),
             cfg.repeats,
             cfg.delay_ms,
             if cfg.orm_probes { "on" } else { "off" },
             if cfg.allow_timing { "on" } else { "off" },
+            if cfg.deep { "on" } else { "off" },
             if cfg.api_discovery {
                 let stats = discovery
                     .as_ref()

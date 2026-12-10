@@ -46,6 +46,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         tenant_b_cookies: vec![],
         second_order: None,
         allow_timing: false,
+        deep: false,
         delay_ms: 150,
         repeats: 2,
         out: None,
@@ -73,7 +74,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("sqlhound 1.8.0");
+                println!("sqlhound 1.10.0");
                 std::process::exit(0);
             }
             "--url" | "-u" => {
@@ -262,6 +263,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 cfg.trigger_cookies.push(c.to_string());
             }
             "--allow-timing" => cfg.allow_timing = true,
+            "--deep" => cfg.deep = true,
             "--delay-ms" | "--delay" => {
                 i += 1;
                 cfg.delay_ms = args

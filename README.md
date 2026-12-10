@@ -4,7 +4,7 @@
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.8.0 · differential SQLi detection, no extraction
+  sqlhound 1.10.0 · differential SQLi detection, no extraction
 ```
 
 Scanner de détection SQLi en Rust, pensé pour les surfaces modernes et la réduction des faux positifs. Contrairement aux scanners blind classiques centrés sur l'extraction, sqlhound cherche d'abord un **oracle différentiel reproductible**.
@@ -37,6 +37,7 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 - **Canaris multi-tenant ORM** via `--orm-cross-canary 'customer.email=bob@example.test'` : depuis ta session, filtrer par le canari de l'autre tenant. Confirmé (score 90) seulement si le filtre est interprété, la réponse cross est non vide de façon reproductible et distincte de la baseline ; si le scope tenant tient, score 30. `--tenant-b-cookie` / `--tenant-b-header` ajoutent le contrôle symétrique depuis la seconde identité (les credentials du tenant A sont retirés)
 - **Second-order avec canaris** via `--so-store-file` (template contenant `{{payload}}`) et `--so-trigger-file` (template contenant `{{canary}}`) : matrice benign/true/false/error, canari distinct par variante, trigger scopé par canari, `--so-wait-ms` et `--so-poll` pour les jobs async, `--so-trigger-cookie/header` pour une identité admin distincte. Confirmé seulement si le marqueur benign et true reviennent dans le trigger et que le false le fait disparaître, de façon reproductible. Le trigger doit ré-échoer le marqueur (rapport, export, listing)
 - Paires booléennes en contexte chaîne et numérique, plus fermetures de contexte (`LIKE '%…%'`, parenthèses, commentaire) quand la sonde quote produit une erreur SQL mais que la paire simple ne confirme pas — le cas Juice Shop search
+- **`--deep`** : familles de payloads supplémentaires, opt-in car plus de requêtes — paires OR (baseline qui ne matche rien, oracle inversé), contexte double-quote, erreur conditionnelle `CASE WHEN … 1/0` pour les endpoints aveugles en contenu, évasion WAF par commentaire-espace `/**/AND/**/`, fermetures numériques
 - Différentiels d'erreur SQL (signal faible seul)
 - Identifiants dynamiques : `sort`, `orderBy`, `groupBy`, `column`, `metric`, `dimension`
 - Oracle d'ordre conditionnel sur les paramètres de tri
@@ -46,7 +47,7 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 - **ORM relationnel** avec `--orm-relation 'customer.email=alice@example.test'` (répétable) : le scanner ne devine ni relation ni valeur, l'opérateur fournit un canari de son propre compte de test ; paires nested `equals`/`$eq`/`contains`, lookups `customer__email__exact/__contains`, brackets `customer[email][$eq]`
 - `--orm-relation-root filter` insère les filtres relationnels dans un objet JSON existant au lieu de la racine
 - **Clustering de réponses** : tokens volatils masqués (nombres, hex longs, ids) pour la stabilité de baseline ; si la baseline brute est instable mais stable en cluster (timestamps, request-ids, contenu rotatif), les oracles comparent au cluster baseline le plus proche. Baseline stable = tokens bruts, l'oracle d'ordre garde les vrais ids
-- **Timing robuste**, uniquement avec `--allow-timing` : échantillonnage entrelacé AB/BA, au moins 3 paires, verdict par delta médian ≥ 1s + séparation complète + z-score robuste basé MAD ≥ 4 ; delta sans séparation = signal faible explicite
+- **Timing robuste multi-DBMS**, uniquement avec `--allow-timing` : familles MySQL `SLEEP`, PostgreSQL `pg_sleep`, MSSQL `WAITFOR DELAY`, SQLite `LIKE/HEX/RANDOMBLOB` essayées dans l'ordre jusqu'à confirmation ; échantillonnage entrelacé AB/BA, au moins 3 paires, verdict par delta médian ≥ 1s + séparation complète + z-score robuste basé MAD ≥ 4 ; delta sans séparation = signal faible explicite
 - Score, verdict et rapport Markdown
 
 ## Ce que v1.8 ne fait pas
@@ -68,7 +69,7 @@ Sortie pensée pour le terminal et les scripts :
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.8.0 · differential SQLi detection, no extraction
+  sqlhound 1.10.0 · differential SQLi detection, no extraction
   target  GET http://127.0.0.1:18080/search
   mode    command=scan tasks=1 repeats=2 delay=150ms orm=off timing=off
 

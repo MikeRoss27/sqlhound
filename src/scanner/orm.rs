@@ -723,6 +723,7 @@ mod tests {
             tenant_b_cookies: vec!["session=tenant-b".into()],
             second_order: None,
             allow_timing: false,
+            deep: false,
             delay_ms: 0,
             repeats: 2,
             out: None,
