@@ -186,6 +186,11 @@ impl<'a> Scanner<'a> {
                 self.boolean_pair_adaptive(param, &baselines, label, t, f, use_cluster)?;
             if confirmed {
                 confirmed_label = Some(label);
+                finding.proof = vec![
+                    format!("# baseline\n{}", self.curl_for(param, &value)),
+                    format!("# true ({label})\n{}", self.curl_for(param, t)),
+                    format!("# false ({label})\n{}", self.curl_for(param, f)),
+                ];
                 finding.score += points;
                 if let Some(ev) = evidence {
                     finding.evidence.push(ev);
@@ -241,7 +246,11 @@ impl<'a> Scanner<'a> {
             let mut orm_score = 0;
             for pair in orm_probe_pairs(param) {
                 if let Some(ev) = self.boolean_pair_probe(param, &baselines, &pair, use_cluster)? {
-                    orm_score += 35;
+                    orm_score += if pair.label.starts_with("filter/") {
+                        70
+                    } else {
+                        35
+                    };
                     finding.evidence.push(ev);
                 }
             }

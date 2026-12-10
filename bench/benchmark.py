@@ -170,6 +170,8 @@ def scenarios() -> list[Scenario]:
         Scenario("limit-case", ["scan", "{base}/limit-search?limit=3"], "positive"),
         Scenario("error-canary-pg", ["scan", "{base}/error-pg?q=apple", "--deep"], "positive"),
         Scenario("union-canary", ["scan", "{base}/union-search?q=apple", "--deep"], "positive"),
+        Scenario("postgrest-or", ["scan", "{base}/postgrest?or=status.eq.draft",
+                                  "--orm-probes"], "positive"),
         Scenario("junk-control-safe", ["scan", "{base}/junk-search?q=apple"], "negative"),
         Scenario("crawl", ["crawl", "{base}/"], "aggregate",
                  expect_likely=5, expect_clean=3),

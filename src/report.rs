@@ -7,6 +7,8 @@ pub(crate) struct Finding {
     pub(crate) param: String,
     pub(crate) score: i32,
     pub(crate) evidence: Vec<String>,
+    /// Replayable proof: curl commands baseline/true/false.
+    pub(crate) proof: Vec<String>,
 }
 pub(crate) fn verdict(score: i32) -> &'static str {
     match score {
@@ -181,7 +183,7 @@ pub(crate) fn build_json_report(
 ) -> Value {
     serde_json::json!({
         "tool": "sqlhound",
-        "version": "1.15.0",
+        "version": "1.17.0",
         "command": command,
         "target": target,
         "requests": requests,
@@ -192,8 +194,46 @@ pub(crate) fn build_json_report(
             "severity": severity(f.score),
             "verdict": verdict(f.score),
             "evidence": f.evidence,
+            "proof": f.proof,
         })).collect::<Vec<_>>(),
     })
+}
+
+pub(crate) fn build_markdown_report(
+    method: &str,
+    target: &str,
+    findings: &[Finding],
+    requests: usize,
+) -> String {
+    let mut report = String::new();
+    report.push_str("# sqlhound report\n\n");
+    report.push_str(&format!(
+        "Target: `{method} {target}`  \nRequests: {requests}\n\n"
+    ));
+    for f in findings {
+        report.push_str(&format!(
+            "## Parameter `{}` — score {} ({})\n\n",
+            f.param,
+            f.score,
+            verdict(f.score)
+        ));
+        for ev in &f.evidence {
+            report.push_str(&format!("- {ev}\n"));
+        }
+        if !f.proof.is_empty() {
+            report.push_str(
+                "\nReplayable proof (sensitive header values redacted; \
+                 substitute your own session before replaying):\n\n```bash\n",
+            );
+            for line in &f.proof {
+                report.push_str(line);
+                report.push('\n');
+            }
+            report.push_str("```\n");
+        }
+        report.push('\n');
+    }
+    report
 }
 
 #[cfg(test)]
@@ -220,11 +260,15 @@ mod tests {
             param: "q [query]".into(),
             score: 100,
             evidence: vec!["boolean/string oracle".into()],
+            proof: vec!["# true\ncurl -s 'http://127.0.0.1/search?q=x'".into()],
         }];
         let report = build_json_report("scan", "GET http://127.0.0.1/search", &findings, 12, 34);
         assert_eq!(report["tool"], "sqlhound");
         assert_eq!(report["findings"][0]["severity"], "LIKELY");
         assert_eq!(report["findings"][0]["score"], 100);
         assert_eq!(report["requests"], 12);
+        let md = build_markdown_report("GET", "http://127.0.0.1/search", &findings, 12);
+        assert!(md.contains("Replayable proof"));
+        assert!(md.contains("curl -s 'http://127.0.0.1/search?q=x'"));
     }
 }

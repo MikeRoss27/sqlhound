@@ -144,6 +144,7 @@ pub(crate) fn run() {
                                             .collect()
                                     })
                                     .unwrap_or_default(),
+                                proof: vec![],
                             });
                         }
                     }
@@ -382,6 +383,62 @@ pub(crate) fn run() {
         run_task!("second-order [store->trigger]", scanner.scan_second_order());
     }
 
+    // Persistent application model: merge this run into the map.
+    if let Some(path) = &cfg.app_model {
+        let prev: Value = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let runs = prev.get("runs").and_then(|r| r.as_u64()).unwrap_or(0) + 1;
+        let mut pages: Vec<String> = prev
+            .get("pages")
+            .and_then(|p| p.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut forms: Vec<Value> = prev
+            .get("forms")
+            .and_then(|f| f.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if let Some(d) = &discovery {
+            for (url, _) in &d.pages {
+                let u = url_to_string(url);
+                if !pages.contains(&u) {
+                    pages.push(u);
+                }
+            }
+            for form in &d.forms {
+                let entry = serde_json::json!({
+                    "page": url_to_string(&form.page),
+                    "action": url_to_string(&form.action),
+                    "method": form.method,
+                    "fields": form.fields.iter().map(|(n, _, t)| {
+                        serde_json::json!({"name": n, "type": t})
+                    }).collect::<Vec<_>>(),
+                });
+                if !forms.contains(&entry) {
+                    forms.push(entry);
+                }
+            }
+        }
+        let doc = serde_json::json!({
+            "target": format!("{method} {target}"),
+            "runs": runs,
+            "pages": pages,
+            "forms": forms,
+            "findings": findings.iter().map(|f| serde_json::json!({
+                "param": f.param, "score": f.score, "evidence": f.evidence,
+            })).collect::<Vec<_>>(),
+        });
+        let tmp = format!("{path}.tmp");
+        if std::fs::write(&tmp, serde_json::to_string_pretty(&doc).unwrap()).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
     let elapsed_ms = started.elapsed().as_millis();
     if ui.json {
         println!(
@@ -400,36 +457,7 @@ pub(crate) fn run() {
     }
 
     if let Some(out) = &cfg.out {
-        let mut report = String::new();
-        report.push_str(
-            "# sqlhound report
-
-",
-        );
-        report.push_str(&format!(
-            "Target: `{method} {target}`  
-Requests: {}
-
-",
-            scanner.requests
-        ));
-        for f in &findings {
-            report.push_str(&format!(
-                "## Parameter `{}` — score {} ({})
-
-",
-                f.param,
-                f.score,
-                verdict(f.score)
-            ));
-            for ev in &f.evidence {
-                report.push_str(&format!(
-                    "- {ev}
-"
-                ));
-            }
-            report.push('\n');
-        }
+        let report = build_markdown_report(&method, &target, &findings, scanner.requests);
         match std::fs::write(out, &report) {
             Ok(()) => {
                 if !ui.json && !ui.quiet {

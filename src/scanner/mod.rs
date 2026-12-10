@@ -16,6 +16,54 @@ pub(crate) use identity::*;
 pub(crate) use orm::*;
 pub(crate) use second_order::*;
 
+/// POSIX single-quote a shell argument.
+pub(crate) fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn is_sensitive_header(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(
+        n.as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "x-api-key"
+            | "api-key"
+            | "x-auth-token"
+            | "x-session-token"
+    ) || n.contains("secret")
+        || n.contains("password")
+}
+
+/// Cookie header for a proof: the tested cookie keeps its payload
+/// value, every other cookie value is redacted so the artifact can
+/// be shared with a triager without leaking the session.
+fn proof_cookie_header(headers: &[(String, String)], name: &str, value: &str) -> String {
+    let mut pairs: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("cookie") {
+            for pair in v.split(';') {
+                let pair = pair.trim();
+                if let Some((n, _)) = pair.split_once('=') {
+                    let n = n.trim();
+                    if n == name {
+                        pairs.push(format!("{name}={value}"));
+                        replaced = true;
+                    } else if !n.is_empty() {
+                        pairs.push(format!("{n}=<redacted>"));
+                    }
+                }
+            }
+        }
+    }
+    if !replaced {
+        pairs.push(format!("{name}={value}"));
+    }
+    pairs.join("; ")
+}
+
 /// Start the built-in OOB HTTP listener; returns the shared hit log.
 pub(crate) fn start_oob_listener(
     port: u16,
@@ -476,6 +524,61 @@ impl<'a> Scanner<'a> {
         Ok((r, fp))
     }
 
+    /// Replayable curl for one parameter value (proof artifact).
+    /// Sensitive header values are redacted: the artifact is meant
+    /// to be pasted into a bug-bounty report, not to leak the
+    /// operator's session. Header/cookie surfaces carry the tested
+    /// value explicitly, since it is not in the URL or body.
+    pub(crate) fn curl_for(&self, param: &TargetParam, value: &str) -> String {
+        let (url, body) = self.request_parts(Some((param, value)), None, None);
+        let mut cmd = format!("curl -s -X {} {}", self.cur_method, shell_quote(&url));
+        let surface_header = match &param.location {
+            Location::Header(name) => Some(name.as_str()),
+            _ => None,
+        };
+        let surface_cookie = match &param.location {
+            Location::Cookie(name) => Some(name.as_str()),
+            _ => None,
+        };
+        for (k, v) in &self.cfg.headers {
+            if surface_header.is_some_and(|n| k.eq_ignore_ascii_case(n)) {
+                continue;
+            }
+            if surface_cookie.is_some() && k.eq_ignore_ascii_case("cookie") {
+                continue;
+            }
+            if self.session_cookies.is_some() && k.eq_ignore_ascii_case("cookie") {
+                continue;
+            }
+            let shown = if is_sensitive_header(k) {
+                "<redacted>"
+            } else {
+                v.as_str()
+            };
+            cmd.push_str(&format!(" -H {}", shell_quote(&format!("{k}: {shown}"))));
+        }
+        if let Some(name) = surface_header {
+            cmd.push_str(&format!(" -H {}", shell_quote(&format!("{name}: {value}"))));
+        }
+        if let Some(name) = surface_cookie {
+            let cookie = proof_cookie_header(&self.cfg.headers, name, value);
+            cmd.push_str(&format!(
+                " -H {}",
+                shell_quote(&format!("Cookie: {cookie}"))
+            ));
+        } else if self.session_cookies.is_some() {
+            cmd.push_str(&format!(" -H {}", shell_quote("Cookie: <redacted>")));
+        }
+        if let Some((b, ct)) = body {
+            cmd.push_str(&format!(
+                " -H {} --data {}",
+                shell_quote(&format!("Content-Type: {ct}")),
+                shell_quote(&b)
+            ));
+        }
+        cmd
+    }
+
     pub(crate) fn fetch_baseline(&mut self) -> Result<(Response, Fingerprint), String> {
         let (url, body) = self.request_parts(None, None, None);
         self.fetch_parts(url, body)
@@ -567,5 +670,25 @@ impl<'a> Scanner<'a> {
             false_sims.push(oracle_sim(baselines, &f, use_cluster));
         }
         Ok(self.oracle_evidence(pair.label, &baselines[0], &true_sims, &false_sims))
+    }
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+
+    #[test]
+    fn shell_quote_and_proof_redaction() {
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+        assert!(is_sensitive_header("Authorization"));
+        assert!(is_sensitive_header("X-Api-Key"));
+        assert!(!is_sensitive_header("User-Agent"));
+        let headers = vec![(
+            "Cookie".to_string(),
+            "session=s3cr3t; pref=books".to_string(),
+        )];
+        let shown = proof_cookie_header(&headers, "pref", "books' AND '1'='1");
+        assert_eq!(shown, "session=<redacted>; pref=books' AND '1'='1");
+        assert!(!shown.contains("s3cr3t"));
     }
 }

@@ -62,6 +62,55 @@ pub(crate) fn orm_probe_pairs(param: &TargetParam) -> Vec<OrmPair> {
                 true_payload: ProbePayload::JsonValue(operator_object("contains", prefix)),
                 false_payload: ProbePayload::JsonValue(operator_object("contains", NOMATCH)),
             });
+            pairs.push(OrmPair {
+                label: "orm/operator-in",
+                true_payload: ProbePayload::JsonValue({
+                    let mut m = serde_json::Map::new();
+                    m.insert(
+                        "in".into(),
+                        Value::Array(vec![Value::String(v.to_string())]),
+                    );
+                    Value::Object(m)
+                }),
+                false_payload: ProbePayload::JsonValue({
+                    let mut m = serde_json::Map::new();
+                    m.insert(
+                        "in".into(),
+                        Value::Array(vec![Value::String(NOMATCH.to_string())]),
+                    );
+                    Value::Object(m)
+                }),
+            });
+            pairs.push(OrmPair {
+                label: "orm/operator-not",
+                true_payload: ProbePayload::JsonValue(operator_object("not", NOMATCH)),
+                false_payload: ProbePayload::JsonValue(operator_object("not", v)),
+            });
+            // Root combinator passthrough: sibling OR:[{leaf:v}].
+            if matches!(path.last(), Some(PathSeg::Key(_))) {
+                let combinator = |val: &str| {
+                    let mut inner = serde_json::Map::new();
+                    inner.insert(leaf.to_string(), Value::String(val.to_string()));
+                    Value::Array(vec![Value::Object(inner)])
+                };
+                pairs.push(OrmPair {
+                    label: "orm/combinator-OR",
+                    true_payload: ProbePayload::JsonSibling("OR".into(), combinator(v)),
+                    false_payload: ProbePayload::JsonSibling("OR".into(), combinator(NOMATCH)),
+                });
+                // Sequelize JSON cast key: leaf::text interpreted.
+                pairs.push(OrmPair {
+                    label: "orm/cast-key",
+                    true_payload: ProbePayload::JsonSibling(
+                        format!("{leaf}::text"),
+                        Value::String(v.to_string()),
+                    ),
+                    false_payload: ProbePayload::JsonSibling(
+                        format!("{leaf}::text"),
+                        Value::String(NOMATCH.to_string()),
+                    ),
+                });
+            }
             // Lookup siblings only make sense next to a named field.
             if matches!(path.last(), Some(PathSeg::Key(_))) {
                 pairs.push(OrmPair {
@@ -98,6 +147,16 @@ pub(crate) fn orm_probe_pairs(param: &TargetParam) -> Vec<OrmPair> {
         }
         Location::Query(_) | Location::Form(_) => {
             let key = param.name.as_str();
+            if ["or", "filter", "select", "order"].contains(&key) {
+                pairs.push(OrmPair {
+                    label: "filter/postgrest-or",
+                    true_payload: ProbePayload::ReplaceKey(key.to_string(), format!("{v},id.lt.0")),
+                    false_payload: ProbePayload::ReplaceKey(
+                        key.to_string(),
+                        format!("{v},id.gt.0"),
+                    ),
+                });
+            }
             pairs.push(OrmPair {
                 label: "orm/operator-$eq",
                 true_payload: ProbePayload::ReplaceKey(format!("{key}[$eq]"), v.to_string()),
@@ -631,7 +690,7 @@ mod tests {
             ]),
         };
         let pairs = orm_probe_pairs(&json_param);
-        assert_eq!(pairs.len(), 6);
+        assert_eq!(pairs.len(), 10);
         assert!(pairs.iter().any(|p| p.label == "orm/operator-$eq"));
         assert!(pairs.iter().any(|p| p.label == "orm/operator-equals"));
         assert!(pairs.iter().any(|p| p.label == "orm/lookup-__contains"));
@@ -738,6 +797,7 @@ mod tests {
             login_url: None,
             login_data: None,
             session_file: None,
+            app_model: None,
             tamper: vec![],
             oob_listen: None,
             oob_host: None,
@@ -749,6 +809,7 @@ mod tests {
             tenant_b_cookies: vec!["session=tenant-b".into()],
             second_order: None,
             allow_timing: false,
+            extract: None,
             deep: false,
             threads: 1,
             delay_ms: 0,

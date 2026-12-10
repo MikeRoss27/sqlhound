@@ -25,33 +25,42 @@ external benchmark targets (DVWA blind/medium, Juice Shop login;
 Juice Shop search+login re-verified with sqlhound: 95/95).
 Timing probes now skip already-confirmed parameters.
 
+## Done in v1.14-v1.16
+
+- v1.14: rebalanced no-comment closings, `-- -` everywhere, OR
+  promotion on credited quote error, identifier-direction pairs
+  (bare/backtick/bracket/double-quote), gated LIMIT CASE pair.
+- v1.15: per-DBMS error-canary and UNION canary, gated `--deep`
+  and score < 70, detection proof only, no dump.
+- v1.16: ORM 2026 families (`in`/`not`, root `OR:[...]`
+  combinator, Sequelize `leaf::text` cast key, PostgREST `.or()`
+  grammar) and replayable proof: baseline/true/false curl in the
+  JSON and Markdown reports, sensitive header values redacted,
+  header/cookie surfaces carrying the tested value explicitly.
+
 ## Biggest remaining gaps, ranked
 
-1. **No JavaScript execution.** SPAs render routes/forms/API calls
-   client-side; a static crawler sees an empty shell. JS bundle
-   mining compensates partly. A headless-browser mode (CDP) that
-   records fetch/XHR traffic is the single largest coverage jump,
-   and the largest dependency/weight cost.
-2. **Header/cookie parameter injection.** sqlmap/Ghauri test
-   Cookie and User-Agent/Referer surfaces at higher levels.
-   sqlhound only tests query/path/form/JSON/GraphQL. Needs a
-   Location::Header/Cookie and careful baseline handling.
-3. **Session handling.** No login flow, no CSRF token refresh, no
-   expired-session recovery. Long crawls on authenticated apps
-   silently degrade to login pages.
-4. **Proxy support.** No --proxy for Burp inspection or egress
-   control; reqwest supports it, wiring is small.
-5. **Multipart and XML/SOAP bodies.** Form/JSON/GraphQL only.
-6. **Resume/session persistence.** Interrupted scans restart from
-   zero; sqlmap/Ghauri resume.
-7. **Tamper layer.** Only comment-space evasion exists (--deep).
-   A measured tamper set (randomcase, between, charencode) needs
-   a WAF in the loop to validate, otherwise it is payload noise.
-8. **OOB confirmation.** No DNS/HTTP callback channel for fully
-   blind surfaces; needs operator infrastructure by design.
-9. **Real-world benchmark breadth.** One surface per external app
-   is a smoke test. More targets (more DVWA levels, WebGoat
-   lessons, a Node/Postgres app) before any ranking claim.
+1. **Persistent application model.** Resume saves findings, not
+   the state graph (pages, forms, identities, planted canaries)
+   across days. A human hunt resumes from a model; sqlhound
+   still restarts discovery.
+2. **N identities everywhere.** Cross-tenant and trigger-admin
+   exist in pockets. The general form tests each surface under
+   each role and diffs "seen by A, not by B" automatically.
+3. **Remaining 2026 families.** Identifier/alias/key position,
+   GraphQL `where`/`orderBy` input objects, second-order on a
+   stored ID, text-to-SQL surfaces.
+4. **Real-world benchmark breadth.** One surface per external app
+   is a smoke test. 50+ real surfaces, including hard negatives
+   (WAF, generic validation, volatile content), before any
+   ranking claim.
+5. **Explicit request budget and pacing.** Adaptive oracle stops
+   early; a per-target budget with WAF-aware pacing and
+   stop-on-sufficient-proof everywhere is still missing.
+6. **No JavaScript execution.** SPA route mining plus an external
+   `--render-cmd` compensates partly. A headless-browser mode
+   (CDP) recording fetch/XHR is the largest coverage jump and
+   the largest dependency/weight cost.
 
 ## Deliberately not chasing
 

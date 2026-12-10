@@ -209,6 +209,7 @@ impl<'a> Scanner<'a> {
                     discovery.pages.len(),
                     discovery.forms.len(),
                 )],
+                proof: vec![],
             }]);
         }
 
@@ -300,6 +301,7 @@ impl<'a> Scanner<'a> {
                 param: "canary-graph [no edge]".to_string(),
                 score: 0,
                 evidence,
+                proof: vec![],
             }]);
         }
 
@@ -416,6 +418,7 @@ impl<'a> Scanner<'a> {
                 },
                 score,
                 evidence: result.evidence,
+                proof: vec![],
             });
         }
         let plants_with_edges: HashSet<usize> = edges.iter().map(|e| e.plant).collect();

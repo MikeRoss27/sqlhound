@@ -168,7 +168,8 @@ class Handler(BaseHTTPRequestHandler):
         conditions = []
 
         def check(op, value):
-            value = str(value)
+            if op != "in":
+                value = str(value)
             if op in ("$eq", "equals", "__exact"):
                 return value == "books"
             if op in ("$ne", "not"):
@@ -177,6 +178,8 @@ class Handler(BaseHTTPRequestHandler):
                 return value in "books"
             if op == "startsWith":
                 return "books".startswith(value)
+            if op == "in":
+                return isinstance(value, list) and "books" in value
             return False
 
         q = scope.get("q", params.get("q", "books"))
@@ -185,6 +188,12 @@ class Handler(BaseHTTPRequestHandler):
                 conditions.append(check(op, value))
         elif q is not None:
             conditions.append(str(q) == "books")
+        if isinstance(scope.get("OR"), list):
+            conditions.append(any(
+                isinstance(item, dict) and str(item.get("q")) == "books"
+                for item in scope["OR"]))
+        if "q::text" in scope:
+            conditions.append(str(scope["q::text"]) == "books")
         for suffix in ("__exact", "__contains"):
             if f"q{suffix}" in scope:
                 conditions.append(check(suffix, scope[f"q{suffix}"]))
@@ -467,6 +476,11 @@ class Handler(BaseHTTPRequestHandler):
             host = self.headers.get("Host", "127.0.0.1")
             return self.send_html(
                 f"<urlset><url><loc>http://{host}/hidden-search?q=books</loc></url></urlset>")
+        if path == "/postgrest":
+            orv = params.get("or", "")
+            if "id.gt.0" in orv:
+                return self.send_json(200, {"count": 3, "results": ["a", "b", "c"]})
+            return self.send_json(200, {"count": 1, "results": ["a"]})
         if path == "/error-pg":
             q = params.get("q", "")
             m = re.search(r"CAST\('(sh[0-9a-f]+)' AS int\)", q)

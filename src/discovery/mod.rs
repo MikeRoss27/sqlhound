@@ -496,6 +496,28 @@ pub(crate) fn crawl_with_headers(
     queue.push((crawl_priority(&cfg.url, 0), seq, cfg.url.clone(), 0));
     seq += 1;
     visited.insert(url_key(&cfg.url));
+    // Persistent application model: pages known from earlier runs
+    // seed the frontier, so a hunt resumes with its map intact.
+    if let Some(path) = &cfg.app_model {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(doc) = serde_json::from_str::<Value>(&text) {
+                if let Some(pages) = doc.get("pages").and_then(|p| p.as_array()) {
+                    for page in pages.iter().filter_map(|p| p.as_str()).take(100) {
+                        if let Some(next) = resolve_url(&cfg.url, page) {
+                            if next.host == cfg.url.host
+                                && !is_dangerous_path(&next.path)
+                                && visited.insert(url_key(&next))
+                            {
+                                let prio = crawl_priority(&next, 1) + 10;
+                                queue.push((prio, seq, next, 1));
+                                seq += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Seed from robots.txt sitemap declarations and /sitemap.xml:
     // declared URLs are the site's own map of interesting pages.
