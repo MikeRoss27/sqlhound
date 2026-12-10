@@ -1,0 +1,5 @@
+POST /graphql HTTP/1.1
+Host: 127.0.0.1:18080
+Content-Type: application/json
+
+{"query":"query($q:String){search(q:$q){id}}","variables":{"q":"books"}}
