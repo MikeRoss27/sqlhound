@@ -168,6 +168,10 @@ cargo run -- canary http://127.0.0.1:18080/ \
   --trigger-cookie 'session=admin-session'
 ```
 
+## Architecture
+
+Le code est organisé en crate bibliothèque + binaire fin (`src/main.rs` appelle `sqlhound::run()`) : `cli/` (sous-commandes, aide, parsing), `target/` (URLs, paramètres, corps, GraphQL), `scanner/` (transport, sondes classiques, ORM, second-order, graphe de canaris), `discovery/` (crawler, bundles JS, OpenAPI, introspection GraphQL), plus `oracle.rs`, `http.rs`, `report.rs`, `config.rs` et `app.rs`. Tests colocalisés par module. Détail : [docs/architecture.md](docs/architecture.md).
+
 ## Lancer le lab local
 
 ```bash

@@ -4,6 +4,11 @@ version = "1.7.0"
 edition = "2021"
 description = "Differential SQL injection detection scanner focused on modern surfaces and false-positive reduction"
 license = "MIT"
+repository = "https://github.com/MikeRoss27/sqlhound"
+readme = "README.md"
+keywords = ["sql-injection", "security", "scanner", "graphql", "orm"]
+categories = ["command-line-utilities"]
+rust-version = "1.82"
 
 [dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
