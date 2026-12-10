@@ -80,7 +80,9 @@ pub(crate) fn start_oob_listener(
             let n = stream.read(&mut buf).unwrap_or(0);
             let text = String::from_utf8_lossy(&buf[..n]).to_string();
             if let Some(path) = text.split_whitespace().nth(1) {
-                hits_thread.lock().unwrap().push(path.to_string());
+                if let Ok(mut hits) = hits_thread.lock() {
+                    hits.push(path.to_string());
+                }
             }
             let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         }

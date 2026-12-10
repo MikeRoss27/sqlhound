@@ -135,7 +135,7 @@ pub(crate) const BANNER: &str = r#"███████╗ ██████�
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.24.0 · differential SQLi detection, no extraction"#;
+  sqlhound 1.25.0 · differential SQLi detection, no extraction"#;
 
 /// BBS scene-style shaded banner (block gradient), colorized at
 /// render time with a cyan-to-green ANSI gradient.
@@ -177,7 +177,7 @@ pub(crate) fn usage() -> &'static str {
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.24.0 · differential SQLi detection, no extraction
+  sqlhound 1.25.0 · differential SQLi detection, no extraction
 
 USAGE:
   sqlhound <COMMAND> [OPTIONS]
@@ -250,8 +250,6 @@ COMMON OPTIONS:
   --header-probes           header/cookie injection surfaces
                             (User-Agent, Referer, X-Forwarded-For,
                             cookies from --cookie)
-  --extract TARGET          after confirmation, extract via boolean
-                            oracle: version|user|database|tables
   --allow-timing            bounded timing probes (off by default)
   --profile NAME            stealth | balanced | aggressive presets
   --identity NAME=COOKIE    extra identity for differential (repeatable)
@@ -511,7 +509,12 @@ pub(crate) fn preprocess_cli_args(raw: Vec<String>) -> Result<CliAction, String>
                     },
                 };
             }
-            "version" => return Ok(CliAction::Print("sqlhound 1.24.0".to_string())),
+            "version" => {
+                return Ok(CliAction::Print(format!(
+                    "sqlhound {}",
+                    env!("CARGO_PKG_VERSION")
+                )))
+            }
             "completions" => {
                 let shell = args
                     .get(1)
@@ -597,7 +600,9 @@ mod tests {
             CliAction::Run(_, _) => panic!("expected print"),
         }
         match preprocess_cli_args(vec!["version".into()]).unwrap() {
-            CliAction::Print(text) => assert_eq!(text, "sqlhound 1.24.0"),
+            CliAction::Print(text) => {
+                assert_eq!(text, format!("sqlhound {}", env!("CARGO_PKG_VERSION")))
+            }
             CliAction::Run(_, _) => panic!("expected print"),
         }
         for shell in ["bash", "zsh", "fish"] {

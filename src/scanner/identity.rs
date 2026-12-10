@@ -164,7 +164,6 @@ mod tests {
             tenant_b_cookies: vec![],
             second_order: None,
             allow_timing: false,
-            extract: None,
             deep: false,
             threads: 1,
             delay_ms: 0,

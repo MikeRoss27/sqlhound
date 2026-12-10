@@ -91,7 +91,11 @@ impl<'a> Scanner<'a> {
     }
 
     pub(crate) fn scan_second_order(&mut self) -> Result<Finding, String> {
-        let so = self.cfg.second_order.as_ref().unwrap();
+        let so = self
+            .cfg
+            .second_order
+            .as_ref()
+            .ok_or("second-order not configured")?;
         let store_template = so.store_template.clone();
         let trigger_template = so.trigger_template.clone();
         let scheme = so.scheme.clone();

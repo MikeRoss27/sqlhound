@@ -495,7 +495,7 @@ pub(crate) fn build_json_body(
                         out.push(',');
                     }
                     first = false;
-                    out.push_str(&serde_json::to_string(k).unwrap());
+                    out.push_str(&serde_json::to_string(k).unwrap_or_default());
                     out.push(':');
                     path.push(PathSeg::Key(k.clone()));
                     write(v, path, override_path, insert, out);
@@ -507,7 +507,7 @@ pub(crate) fn build_json_body(
                         if !first {
                             out.push(',');
                         }
-                        out.push_str(&serde_json::to_string(key).unwrap());
+                        out.push_str(&serde_json::to_string(key).unwrap_or_default());
                         out.push(':');
                         out.push_str(&inserted.to_string());
                     }

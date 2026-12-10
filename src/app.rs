@@ -118,7 +118,19 @@ pub(crate) fn run() {
         + cfg.orm_relations.len()
         + cfg.cross_canaries.len()
         + usize::from(cfg.second_order.is_some())
-        + usize::from(!cfg.identities.is_empty())
+        + if cfg.identities.is_empty() {
+            0
+        } else if cfg.crawl {
+            let mut surfaces: Vec<String> = crawl_tasks
+                .iter()
+                .map(|t| format!("{} {}", t.method, t.url.path))
+                .collect();
+            surfaces.sort();
+            surfaces.dedup();
+            surfaces.len()
+        } else {
+            1
+        }
         + usize::from(cfg.ai_probes && !params.is_empty());
     // Resume: load finished findings for this exact target.
     let session_target = format!("{method} {target}");
@@ -388,7 +400,28 @@ pub(crate) fn run() {
         let param = params[0].clone();
         run_task!("ai [text-to-sql]", scanner.scan_ai_differential(&param));
     }
-    if !cfg.identities.is_empty() {
+    if !cfg.identities.is_empty() && cfg.crawl {
+        // Multi-identity differential on every crawled surface,
+        // deduplicated by method+path.
+        let mut seen: Vec<String> = Vec::new();
+        for task in &crawl_tasks {
+            let key = format!("{} {}", task.method, task.url.path);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            scanner.set_target(task.url.clone(), task.method.clone(), task.body.clone());
+            let label = format!("identities [{} {}]", task.method, task.url.path);
+            run_task!(
+                &label,
+                scanner.scan_identity_differential().map(|mut f| {
+                    f.param = label.clone();
+                    f
+                })
+            );
+        }
+        scanner.set_target(cfg.url.clone(), cfg.method.clone(), cfg.body.clone());
+    } else if !cfg.identities.is_empty() {
         run_task!(
             "identities [differential]",
             scanner.scan_identity_differential()

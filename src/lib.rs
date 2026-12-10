@@ -44,5 +44,18 @@ pub(crate) mod prelude {
 /// Run the CLI. Exit codes: 0 clean, 3 likely injectable,
 /// 2 usage error, 1 runtime error.
 pub fn run() {
-    app::run();
+    // Broken pipe (e.g. `sqlhound --help | head`) is not an error:
+    // exit quietly instead of panicking on println!.
+    let result = std::panic::catch_unwind(app::run);
+    if let Err(payload) = result {
+        let msg = payload
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        if msg.contains("Broken pipe") {
+            std::process::exit(0);
+        }
+        std::panic::resume_unwind(payload);
+    }
 }

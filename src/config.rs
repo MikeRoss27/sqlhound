@@ -40,7 +40,6 @@ pub(crate) struct Config {
     pub(crate) tenant_b_cookies: Vec<String>,
     pub(crate) second_order: Option<SecondOrder>,
     pub(crate) allow_timing: bool,
-    pub(crate) extract: Option<String>,
     pub(crate) deep: bool,
     pub(crate) delay_ms: u64,
     pub(crate) threads: usize,
