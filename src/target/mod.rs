@@ -27,6 +27,12 @@ pub(crate) enum Location {
     Form(usize),
     /// Index of a path segment (REST id), e.g. /products/42 -> 1.
     Path(usize),
+    /// HTTP header name (User-Agent, Referer, X-Forwarded-For, ...).
+    Header(String),
+    /// Cookie name inside the Cookie header.
+    Cookie(String),
+    /// Byte span of a text node inside an XML body.
+    Xml(usize, usize),
     /// Byte span of a string literal inside a GraphQL query document.
     GraphQLInline(usize, usize),
 }
@@ -48,6 +54,9 @@ impl TargetParam {
             Location::Json(_) => format!("{} [json]", self.name),
             Location::Form(_) => format!("{} [form]", self.name),
             Location::Path(_) => format!("{} [path]", self.name),
+            Location::Header(_) => format!("{} [header]", self.name),
+            Location::Cookie(_) => format!("{} [cookie]", self.name),
+            Location::Xml(_, _) => format!("{} [xml]", self.name),
             Location::GraphQLInline(_, _) => format!("{} [graphql-inline]", self.name),
         }
     }
@@ -65,6 +74,8 @@ pub(crate) enum BodyKind {
     /// are probed; everything else in the document is preserved.
     GraphQL(Value),
     Form(Vec<(String, String)>),
+    Multipart(Vec<(String, String)>),
+    Xml(String),
     /// Opaque body imported from a raw request; preserved verbatim while
     /// query parameters are probed.
     Raw(String, String),
@@ -76,6 +87,8 @@ impl BodyKind {
             BodyKind::Json(_) => "JSON",
             BodyKind::GraphQL(_) => "GraphQL",
             BodyKind::Form(_) => "form",
+            BodyKind::Multipart(_) => "multipart",
+            BodyKind::Xml(_) => "XML",
             BodyKind::Raw(_, _) => "raw body",
         }
     }
@@ -271,6 +284,133 @@ pub(crate) fn path_target_params(url: &Url) -> Vec<TargetParam> {
     out
 }
 
+/// Header/cookie injection surfaces (--header-probes): the classic
+/// sqlmap level>=2 surfaces. Cookies come from the operator's own
+/// Cookie header; headers use existing values or sane defaults.
+pub(crate) fn header_target_params(cfg: &Config) -> Vec<TargetParam> {
+    let mut out = Vec::new();
+    for (name, default) in [
+        ("User-Agent", "sqlhound"),
+        ("Referer", "http://127.0.0.1/"),
+        ("X-Forwarded-For", "127.0.0.1"),
+    ] {
+        let value = cfg
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| default.to_string());
+        out.push(TargetParam {
+            name: name.to_string(),
+            leaf: name.to_string(),
+            value,
+            location: Location::Header(name.to_string()),
+        });
+    }
+    for (k, v) in &cfg.headers {
+        if k.eq_ignore_ascii_case("cookie") {
+            for pair in v.split(';') {
+                if let Some((name, value)) = pair.trim().split_once('=') {
+                    out.push(TargetParam {
+                        name: name.trim().to_string(),
+                        leaf: name.trim().to_string(),
+                        value: value.trim().to_string(),
+                        location: Location::Cookie(name.trim().to_string()),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Full Cookie header value with one cookie replaced (others kept).
+pub(crate) fn cookie_header_with(headers: &[(String, String)], name: &str, value: &str) -> String {
+    let mut pairs: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("cookie") {
+            for pair in v.split(';') {
+                let pair = pair.trim();
+                if let Some((n, _)) = pair.split_once('=') {
+                    if n.trim() == name {
+                        pairs.push(format!("{name}={value}"));
+                        replaced = true;
+                        continue;
+                    }
+                }
+                if !pair.is_empty() {
+                    pairs.push(pair.to_string());
+                }
+            }
+        }
+    }
+    if !replaced {
+        pairs.push(format!("{name}={value}"));
+    }
+    pairs.join("; ")
+}
+
+/// Leaf text nodes of an XML body as testable parameters:
+/// <search><q>books</q></search> -> q at its byte span.
+pub(crate) fn xml_target_params(xml: &str) -> Vec<TargetParam> {
+    let mut out = Vec::new();
+    let bytes = xml.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let Some(tag_end) = xml[i..].find('>') else {
+            break;
+        };
+        let tag = &xml[i + 1..i + tag_end];
+        let name = tag.split_whitespace().next().unwrap_or("");
+        i += tag_end + 1;
+        if name.is_empty()
+            || name.starts_with('/')
+            || name.starts_with('?')
+            || name.starts_with('!')
+        {
+            continue;
+        }
+        let Some(close) = xml[i..].find('<') else {
+            break;
+        };
+        let text = &xml[i..i + close];
+        if !text.trim().is_empty() {
+            out.push(TargetParam {
+                name: name.to_string(),
+                leaf: name.to_string(),
+                value: text.to_string(),
+                location: Location::Xml(i, i + close),
+            });
+        }
+        i += close;
+    }
+    out
+}
+
+pub(crate) fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+pub(crate) fn build_multipart_body(fields: &[(String, String)]) -> (String, String) {
+    let boundary = "----sqlhoundBoundary7MA4YWxkTrZu0gW";
+    let mut body = String::new();
+    for (name, value) in fields {
+        body.push_str(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        ));
+    }
+    body.push_str(&format!("--{boundary}--\r\n"));
+    (body, format!("multipart/form-data; boundary={boundary}"))
+}
+
 pub(crate) fn target_params(cfg: &Config) -> Vec<TargetParam> {
     target_params_for(&cfg.url, &cfg.body)
 }
@@ -297,7 +437,7 @@ pub(crate) fn target_params_for(url: &Url, body: &Option<BodyKind>) -> Vec<Targe
             }
         }
         Some(BodyKind::GraphQL(body)) => out.extend(graphql_target_params(body)),
-        Some(BodyKind::Form(params)) => {
+        Some(BodyKind::Form(params)) | Some(BodyKind::Multipart(params)) => {
             out.extend(
                 params
                     .iter()
@@ -310,6 +450,7 @@ pub(crate) fn target_params_for(url: &Url, body: &Option<BodyKind>) -> Vec<Targe
                     }),
             );
         }
+        Some(BodyKind::Xml(xml)) => out.extend(xml_target_params(xml)),
         Some(BodyKind::Raw(_, _)) | None => {}
     }
     out

@@ -66,6 +66,8 @@ impl<'a> Scanner<'a> {
                 build_form_body(params),
                 "application/x-www-form-urlencoded".to_string(),
             )),
+            Some(BodyKind::Multipart(params)) => Some(build_multipart_body(params)),
+            Some(BodyKind::Xml(xml)) => Some((xml.clone(), "application/xml".to_string())),
             Some(BodyKind::Raw(raw_body, ct)) => Some((raw_body.clone(), ct.clone())),
             None => None,
         };

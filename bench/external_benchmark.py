@@ -61,6 +61,34 @@ TARGETS = [
         "vulnerable": True,
     },
     {
+        "name": "dvwa-sqli-blind-low",
+        "app": "DVWA (sqli_blind, security=low)",
+        "url": "http://127.0.0.1:8081/vulnerabilities/sqli_blind/?id=1&Submit=Submit",
+        "param": "id",
+        "data": None,
+        "cookie": dvwa_cookie("low"),
+        "vulnerable": True,
+    },
+    {
+        "name": "dvwa-sqli-medium",
+        "app": "DVWA (security=medium, escaped numeric)",
+        "url": "http://127.0.0.1:8081/vulnerabilities/sqli/",
+        "param": "id",
+        "data": "id=1&Submit=Submit",
+        "cookie": dvwa_cookie("medium"),
+        "vulnerable": True,
+    },
+    {
+        "name": "juice-shop-login",
+        "app": "Juice Shop v20.5.0 (/rest/user/login email, SQLite)",
+        "url": "http://127.0.0.1:3000/rest/user/login",
+        "param": "email",
+        "data": None,
+        "json_data": '{"email":"admin@juice-sh.op","password":"admin123"}',
+        "cookie": "",
+        "vulnerable": True,
+    },
+    {
         "name": "juice-shop-search",
         "app": "Juice Shop v20.5.0 (/rest/products/search, SQLite)",
         "url": "http://127.0.0.1:3000/rest/products/search?q=apple",
@@ -160,6 +188,8 @@ def commands(target, proxied_url):
     ]
     if data:
         sqlhound += ["--data-form", data]
+    if target.get("json_data"):
+        sqlhound += ["--data-json", target["json_data"]]
     if cookie:
         sqlhound += ["--cookie", cookie]
 
@@ -183,6 +213,8 @@ def commands(target, proxied_url):
     ]
     if data:
         sqlmap.append(f"--data={data}")
+    if target.get("json_data"):
+        sqlmap += [f"--data={target['json_data']}", "--headers=Content-Type: application/json"]
     if cookie:
         sqlmap.append(f"--cookie={cookie}")
 
@@ -201,6 +233,8 @@ def commands(target, proxied_url):
     ]
     if data:
         ghauri += ["--data", data]
+    if target.get("json_data"):
+        ghauri += ["--data", target["json_data"]]
     if cookie:
         ghauri += ["--cookie", cookie]
 
@@ -275,10 +309,20 @@ def run_one(target, tool):
 
 
 def main():
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", help="comma-separated target names")
+    ap.add_argument("--tools", default="sqlhound,sqlmap,ghauri")
+    args = ap.parse_args()
+    targets = TARGETS
+    if args.only:
+        wanted = set(args.only.split(","))
+        targets = [t for t in TARGETS if t["name"] in wanted]
     RESULTS.mkdir(parents=True, exist_ok=True)
     results = []
-    for target in TARGETS:
-        for tool in ("sqlhound", "sqlmap", "ghauri"):
+    for target in targets:
+        for tool in args.tools.split(","):
             results.append(run_one(target, tool))
     (RESULTS / "results.json").write_text(json.dumps(results, indent=2))
     print("WROTE", RESULTS / "results.json")

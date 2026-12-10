@@ -16,10 +16,49 @@ pub(crate) use identity::*;
 pub(crate) use orm::*;
 pub(crate) use second_order::*;
 
+/// Start the built-in OOB HTTP listener; returns the shared hit log.
+pub(crate) fn start_oob_listener(
+    port: u16,
+) -> Result<std::sync::Arc<std::sync::Mutex<Vec<String>>>, String> {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind(("0.0.0.0", port))
+        .map_err(|e| format!("OOB listener on port {port} failed: {e}"))?;
+    let hits = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hits_thread = hits.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let text = String::from_utf8_lossy(&buf[..n]).to_string();
+            if let Some(path) = text.split_whitespace().nth(1) {
+                hits_thread.lock().unwrap().push(path.to_string());
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        }
+    });
+    Ok(hits)
+}
+
 pub(crate) struct Scanner<'a> {
     pub(crate) cfg: &'a Config,
     pub(crate) client: reqwest::blocking::Client,
     pub(crate) requests: usize,
+    /// Shared request counter across worker threads: the global cap
+    /// holds even when tasks run in parallel.
+    pub(crate) shared_requests: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    /// WAF/rate-limit blocks seen; drives adaptive backoff.
+    pub(crate) blocks: usize,
+    pub(crate) pending_backoff_ms: u64,
+    /// Active header/cookie surface: (header name, baseline value).
+    pub(crate) surface_header: Option<(String, String)>,
+    /// Probe value overriding the surface header for one request.
+    pub(crate) surface_override: Option<String>,
+    /// Session cookie from --login-url; refreshed on 401.
+    pub(crate) session_cookies: Option<String>,
+    pub(crate) relogins: usize,
+    /// OOB listener hits (request paths), shared with workers.
+    pub(crate) oob_hits: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     pub(crate) cur_url: Url,
     pub(crate) cur_method: String,
     pub(crate) cur_body: Option<BodyKind>,
@@ -27,11 +66,17 @@ pub(crate) struct Scanner<'a> {
 
 impl<'a> Scanner<'a> {
     pub(crate) fn new(cfg: &'a Config) -> Result<Self, String> {
-        let client = reqwest::blocking::Client::builder()
+        let mut builder = reqwest::blocking::Client::builder();
+        if let Some(proxy_url) = &cfg.proxy {
+            let proxy =
+                reqwest::Proxy::all(proxy_url).map_err(|e| format!("invalid --proxy URL: {e}"))?;
+            builder = builder.proxy(proxy);
+        }
+        let client = builder
             .timeout(Duration::from_secs(10))
             .danger_accept_invalid_certs(cfg.insecure)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent("sqlhound/1.7")
+            .user_agent(concat!("sqlhound/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| format!("HTTP client init failed: {e}"))?;
         Ok(Self {
@@ -41,6 +86,14 @@ impl<'a> Scanner<'a> {
             cfg,
             client,
             requests: 0,
+            shared_requests: None,
+            blocks: 0,
+            pending_backoff_ms: 0,
+            surface_header: None,
+            surface_override: None,
+            session_cookies: None,
+            relogins: 0,
+            oob_hits: None,
         })
     }
 
@@ -59,6 +112,31 @@ impl<'a> Scanner<'a> {
         url: &Url,
         headers: Option<&[(String, String)]>,
     ) -> Result<String, String> {
+        // SPA rendering via operator-supplied headless browser
+        // command (e.g. chromium --headless --dump-dom {url}).
+        // Only for HTML-ish pages, never for scripts/documents.
+        if let Some(cmd) = &self.cfg.render_cmd {
+            let lower = url.path.to_ascii_lowercase();
+            let asset = [".js", ".json", ".xml", ".txt", ".css"]
+                .iter()
+                .any(|e| lower.ends_with(e));
+            if !asset && headers.is_none() {
+                self.requests += 1;
+                if let Some(shared) = &self.shared_requests {
+                    shared.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                let full = url_to_string(url);
+                let command = cmd.replace("{url}", &format!("'{full}'"));
+                let output = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(&command)
+                    .output()
+                    .map_err(|e| format!("render command failed: {e}"))?;
+                if output.status.success() && !output.stdout.is_empty() {
+                    return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+                }
+            }
+        }
         let (resp, _) = self.fetch_parts_m(url_to_string(url), None, headers, "GET")?;
         Ok(resp.body)
     }
@@ -188,6 +266,24 @@ impl<'a> Scanner<'a> {
                     "application/x-www-form-urlencoded".to_string(),
                 ))
             }
+            Some(BodyKind::Multipart(params)) => {
+                let mut form = params.clone();
+                if let Some((param, value)) = override_param {
+                    if let Location::Form(idx) = param.location {
+                        form[idx].1 = value.to_string();
+                    }
+                }
+                Some(build_multipart_body(&form))
+            }
+            Some(BodyKind::Xml(xml)) => {
+                let mut body = xml.clone();
+                if let Some((param, value)) = override_param {
+                    if let Location::Xml(start, end) = param.location {
+                        body.replace_range(start..end, &xml_escape(value));
+                    }
+                }
+                Some((body, "application/xml".to_string()))
+            }
             Some(BodyKind::Raw(raw, content_type)) => Some((raw.clone(), content_type.clone())),
             None => None,
         };
@@ -219,18 +315,86 @@ impl<'a> Scanner<'a> {
         headers: Option<&[(String, String)]>,
         method_str: &str,
     ) -> Result<(Response, Fingerprint), String> {
+        let (resp, fp) = self.fetch_parts_inner(url.clone(), body.clone(), headers, method_str)?;
+        // Session expiry: one re-login and one retry, then give up.
+        if resp.status == 401
+            && self.cfg.login_url.is_some()
+            && self.relogins < 3
+            && self.relogin().is_ok()
+        {
+            return self.fetch_parts_inner(url, body, headers, method_str);
+        }
+        Ok((resp, fp))
+    }
+
+    /// Log in via --login-url/--login-data, harvesting CSRF hidden
+    /// fields from the login page; stores the session cookie.
+    pub(crate) fn relogin(&mut self) -> Result<(), String> {
+        let login_url = self.cfg.login_url.clone().ok_or("no --login-url")?;
+        let mut fields = parse_form_body(self.cfg.login_data.as_deref().unwrap_or(""));
+        if let Ok(page) = self.client.get(&login_url).send() {
+            if let Ok(html) = page.text() {
+                for form in parse_forms(&html) {
+                    for (name, value, _itype) in form.fields {
+                        if is_csrf_field(&name) && !fields.iter().any(|(n, _)| n == &name) {
+                            fields.push((name, value));
+                        }
+                    }
+                }
+            }
+        }
+        self.requests += 2;
+        let resp = self
+            .client
+            .post(&login_url)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(build_form_body(&fields))
+            .send()
+            .map_err(|e| format!("login request failed: {e}"))?;
+        let cookies: Vec<String> = resp
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .filter_map(|v| v.split(';').next().map(|p| p.trim().to_string()))
+            .collect();
+        if cookies.is_empty() {
+            return Err("login produced no session cookie".into());
+        }
+        self.session_cookies = Some(cookies.join("; "));
+        self.relogins += 1;
+        Ok(())
+    }
+
+    pub(crate) fn fetch_parts_inner(
+        &mut self,
+        url: String,
+        body: Option<(String, String)>,
+        headers: Option<&[(String, String)]>,
+        method_str: &str,
+    ) -> Result<(Response, Fingerprint), String> {
         let cap = if self.cfg.crawl || self.cfg.canary_graph {
             3000
         } else {
             300
         };
-        if self.requests >= cap {
+        let used = match &self.shared_requests {
+            Some(shared) => shared.load(std::sync::atomic::Ordering::Relaxed),
+            None => self.requests,
+        };
+        if used >= cap {
             return Err(format!("request cap reached ({cap})"));
         }
-        if self.requests > 0 && self.cfg.delay_ms > 0 {
+        if self.pending_backoff_ms > 0 {
+            std::thread::sleep(Duration::from_millis(self.pending_backoff_ms));
+            self.pending_backoff_ms = 0;
+        } else if self.requests > 0 && self.cfg.delay_ms > 0 {
             std::thread::sleep(Duration::from_millis(self.cfg.delay_ms));
         }
         self.requests += 1;
+        if let Some(shared) = &self.shared_requests {
+            shared.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let start = Instant::now();
         let method = match method_str {
             "GET" => reqwest::Method::GET,
@@ -243,8 +407,33 @@ impl<'a> Scanner<'a> {
             _ => reqwest::Method::GET,
         };
         let mut req = self.client.request(method, &url).header("Accept", "*/*");
-        for (k, v) in headers.unwrap_or(&self.cfg.headers) {
+        let base_headers = headers.unwrap_or(&self.cfg.headers);
+        for (k, v) in base_headers {
+            if let Some((surface_name, _)) = &self.surface_header {
+                if k.eq_ignore_ascii_case(surface_name) {
+                    continue;
+                }
+            }
+            if self.session_cookies.is_some() && k.eq_ignore_ascii_case("cookie") {
+                continue;
+            }
             req = req.header(k, v);
+        }
+        if let Some(cookies) = &self.session_cookies {
+            let surface_is_cookie = matches!(
+                &self.surface_header,
+                Some((name, _)) if name.eq_ignore_ascii_case("cookie")
+            );
+            if !surface_is_cookie {
+                req = req.header("Cookie", cookies);
+            }
+        }
+        if let Some((surface_name, baseline_value)) = &self.surface_header {
+            let value = self
+                .surface_override
+                .clone()
+                .unwrap_or_else(|| baseline_value.clone());
+            req = req.header(surface_name, value);
         }
         if let Some((b, content_type)) = body {
             req = req.header("Content-Type", content_type).body(b);
@@ -253,7 +442,31 @@ impl<'a> Scanner<'a> {
             .send()
             .map_err(|e| format!("request to {url} failed: {e}"))?;
         let status = resp.status().as_u16();
+        let retry_after_ms = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|secs| secs.saturating_mul(1000));
         let text = resp.text().unwrap_or_default();
+        // Rate-limit backoff: a throttled scan that keeps firing at
+        // full rate stays throttled. Back off exponentially (or by
+        // Retry-After), capped, before the next request. Only
+        // unambiguous signals count: a plain WAF 403 on a probe
+        // payload is expected scanner traffic, and backing off on
+        // every one would stall the scan.
+        let lower = text.to_ascii_lowercase();
+        let blocked = status == 429
+            || (status == 403
+                && (retry_after_ms.is_some()
+                    || ["captcha", "too many requests", "rate limit exceeded"]
+                        .iter()
+                        .any(|w| lower.contains(w))));
+        if blocked {
+            self.blocks += 1;
+            let exp = 500u64.saturating_mul(1 << self.blocks.min(4));
+            self.pending_backoff_ms = retry_after_ms.unwrap_or(exp).min(10_000);
+        }
         let r = Response {
             status,
             body: text,
@@ -281,8 +494,21 @@ impl<'a> Scanner<'a> {
         param: &TargetParam,
         value: &str,
     ) -> Result<(Response, Fingerprint), String> {
+        let tampered = tamper_value(value, &self.cfg.tamper);
+        let value = tampered.as_str();
+        match &param.location {
+            Location::Header(_) => {
+                self.surface_override = Some(value.to_string());
+            }
+            Location::Cookie(name) => {
+                self.surface_override = Some(cookie_header_with(&self.cfg.headers, name, value));
+            }
+            _ => {}
+        }
         let (url, body) = self.request_parts(Some((param, value)), None, None);
-        self.fetch_parts(url, body)
+        let result = self.fetch_parts(url, body);
+        self.surface_override = None;
+        result
     }
 
     pub(crate) fn fetch_duplicate(

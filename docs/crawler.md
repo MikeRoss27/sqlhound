@@ -83,4 +83,4 @@ Home page linking /products/1..3, ?page=2..3, a logout link, a
 sort `<select>`, plus a sitemap-only /hidden-search: crawl yields
 8 tasks, 5 LIKELY (hidden-search via sitemap, sort via select,
 search form GET, product_id path, search POST), 3 clean, 89
-requests. Internal benchmark 33/33.
+requests. Internal benchmark 34/34.

@@ -14,6 +14,8 @@ pub(crate) fn parse_args() -> Result<Config, String> {
     let mut url_s: Option<String> = None;
     let mut json_s: Option<String> = None;
     let mut form_s: Option<String> = None;
+    let mut multipart_s: Option<String> = None;
+    let mut xml_s: Option<String> = None;
     let mut graphql_query: Option<String> = None;
     let mut graphql_variables: Option<String> = None;
     let mut graphql_operation: Option<String> = None;
@@ -39,6 +41,15 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         only_param: None,
         authorized: false,
         orm_probes: false,
+        header_probes: false,
+        proxy: None,
+        login_url: None,
+        login_data: None,
+        session_file: None,
+        tamper: vec![],
+        oob_listen: None,
+        oob_host: None,
+        render_cmd: None,
         orm_relations: vec![],
         orm_relation_root: vec![],
         cross_canaries: vec![],
@@ -48,6 +59,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         allow_timing: false,
         deep: false,
         delay_ms: 150,
+        threads: 1,
         repeats: 2,
         out: None,
         json_output: false,
@@ -74,7 +86,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("sqlhound 1.11.0");
+                println!("sqlhound 1.13.0");
                 std::process::exit(0);
             }
             "--url" | "-u" => {
@@ -88,6 +100,14 @@ pub(crate) fn parse_args() -> Result<Config, String> {
             "--form-body" | "--data-form" => {
                 i += 1;
                 form_s = Some(args.get(i).ok_or("--form-body needs a value")?.clone());
+            }
+            "--data-multipart" => {
+                i += 1;
+                multipart_s = Some(args.get(i).ok_or("--data-multipart needs a value")?.clone());
+            }
+            "--data-xml" => {
+                i += 1;
+                xml_s = Some(args.get(i).ok_or("--data-xml needs a value")?.clone());
             }
             "--graphql-query" | "--gql-query" => {
                 i += 1;
@@ -157,6 +177,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
             }
             "--authorized" => cfg.authorized = true,
             "--orm-probes" => cfg.orm_probes = true,
+            "--header-probes" => cfg.header_probes = true,
             "--orm-relation" => {
                 i += 1;
                 let spec = args
@@ -272,6 +293,63 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                     .parse()
                     .map_err(|_| "invalid --delay-ms")?;
             }
+            "--render-cmd" => {
+                i += 1;
+                cfg.render_cmd = Some(args.get(i).ok_or("--render-cmd needs a command")?.clone());
+            }
+            "--oob-listen" => {
+                i += 1;
+                cfg.oob_listen = Some(
+                    args.get(i)
+                        .ok_or("--oob-listen needs a port")?
+                        .parse()
+                        .map_err(|_| "invalid --oob-listen port")?,
+                );
+            }
+            "--oob-host" => {
+                i += 1;
+                cfg.oob_host = Some(args.get(i).ok_or("--oob-host needs a host")?.clone());
+            }
+            "--tamper" => {
+                i += 1;
+                let list = args.get(i).ok_or("--tamper needs a list")?.clone();
+                for name in list.split(',') {
+                    let name = name.trim().to_string();
+                    if !["space2comment", "randomcase", "between", "charencode"]
+                        .contains(&name.as_str())
+                    {
+                        return Err(format!("unknown tamper '{name}'"));
+                    }
+                    cfg.tamper.push(name);
+                }
+            }
+            "--session-file" => {
+                i += 1;
+                cfg.session_file = Some(args.get(i).ok_or("--session-file needs a path")?.clone());
+            }
+            "--login-url" => {
+                i += 1;
+                cfg.login_url = Some(args.get(i).ok_or("--login-url needs a URL")?.clone());
+            }
+            "--login-data" => {
+                i += 1;
+                cfg.login_data = Some(args.get(i).ok_or("--login-data needs a value")?.clone());
+            }
+            "--proxy" => {
+                i += 1;
+                cfg.proxy = Some(args.get(i).ok_or("--proxy needs a URL")?.clone());
+            }
+            "--threads" => {
+                i += 1;
+                cfg.threads = args
+                    .get(i)
+                    .ok_or("--threads needs a value")?
+                    .parse()
+                    .map_err(|_| "invalid --threads")?;
+                if cfg.threads == 0 || cfg.threads > 16 {
+                    return Err("--threads must be between 1 and 16".into());
+                }
+            }
             "--repeats" => {
                 i += 1;
                 cfg.repeats = args
@@ -356,10 +434,16 @@ pub(crate) fn parse_args() -> Result<Config, String> {
     } else {
         let url_s = url_s.ok_or_else(|| command_usage(command))?;
         cfg.url = parse_url(&url_s)?;
-        let body_sources = [json_s.is_some(), form_s.is_some(), graphql_query.is_some()]
-            .iter()
-            .filter(|b| **b)
-            .count();
+        let body_sources = [
+            json_s.is_some(),
+            form_s.is_some(),
+            graphql_query.is_some(),
+            multipart_s.is_some(),
+            xml_s.is_some(),
+        ]
+        .iter()
+        .filter(|b| **b)
+        .count();
         if body_sources > 1 {
             return Err(
                 "--json-body, --form-body and --graphql-query are mutually exclusive".into(),
@@ -382,6 +466,12 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         }
         if let Some(s) = form_s {
             cfg.body = Some(BodyKind::Form(parse_form_body(&s)));
+        }
+        if let Some(s) = multipart_s {
+            cfg.body = Some(BodyKind::Multipart(parse_form_body(&s)));
+        }
+        if let Some(s) = xml_s {
+            cfg.body = Some(BodyKind::Xml(s));
         }
         if let Some(query) = graphql_query {
             cfg.body = Some(BodyKind::GraphQL(build_graphql_envelope(
@@ -547,6 +637,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         && !cfg.crawl
         && !cfg.canary_graph
         && !cfg.api_discovery
+        && !cfg.header_probes
     {
         return Err(
             "nothing to test: add a query/form parameter, a scalar JSON field, or --orm-relation"

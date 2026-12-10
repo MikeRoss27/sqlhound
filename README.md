@@ -4,7 +4,7 @@
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.11.0 · differential SQLi detection, no extraction
+  sqlhound 1.13.0 · differential SQLi detection, no extraction
 ```
 
 Scanner de détection SQLi en Rust, pensé pour les surfaces modernes et la réduction des faux positifs. Contrairement aux scanners blind classiques centrés sur l'extraction, sqlhound cherche d'abord un **oracle différentiel reproductible**.
@@ -48,6 +48,12 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 - `--orm-relation-root filter` insère les filtres relationnels dans un objet JSON existant au lieu de la racine
 - **Clustering de réponses** : tokens volatils masqués (nombres, hex longs, ids) pour la stabilité de baseline ; si la baseline brute est instable mais stable en cluster (timestamps, request-ids, contenu rotatif), les oracles comparent au cluster baseline le plus proche. Baseline stable = tokens bruts, l'oracle d'ordre garde les vrais ids
 - **Timing robuste multi-DBMS**, uniquement avec `--allow-timing` : familles MySQL `SLEEP`, PostgreSQL `pg_sleep`, MSSQL `WAITFOR DELAY`, SQLite `LIKE/HEX/RANDOMBLOB` essayées dans l'ordre jusqu'à confirmation ; échantillonnage entrelacé AB/BA, au moins 3 paires, verdict par delta médian ≥ 1s + séparation complète + z-score robuste basé MAD ≥ 4 ; delta sans séparation = signal faible explicite
+- **Parallélisme** (`--threads N`, 1–16) : tâches de scan réparties sur N workers, compteur de requêtes partagé (le plafond global tient), findings rendus dans l'ordre des tâches
+- **Backoff WAF/rate-limit** : 429, ou 403 avec Retry-After/captcha/rate-limit déclenche un backoff exponentiel (ou `Retry-After`, plafonné 10 s) avant la requête suivante
+- **Contrôle junk anti-faux-positif** : un signal d'erreur SQL n'est crédité que si une valeur bénigne mais bizarre (`!!##`) ne produit pas la même erreur ; sinon c'est de la validation générique. Fingerprint DBMS ajouté à l'évidence quand la signature le permet
+- **Header/cookie** (`--header-probes`) : User-Agent, Referer, X-Forwarded-For et cookies de l'opérateur comme surfaces d'injection
+- **Proxy** (`--proxy`) HTTP/HTTPS/SOCKS5, **login** (`--login-url`/`--login-data`, CSRF récolté, re-login sur 401), **resume** (`--session-file`), **tamper** (`space2comment,randomcase,between,charencode`), **OOB** (`--oob-listen`/`--oob-host`, listener intégré), **SPA** (routes `/products/:id` minées dans les bundles, `--render-cmd` pour navigateur headless externe)
+- **Corps multipart et XML** (`--data-multipart`, `--data-xml`)
 - Score, verdict et rapport Markdown
 
 ## Ce que v1.8 ne fait pas
@@ -69,7 +75,7 @@ Sortie pensée pour le terminal et les scripts :
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.11.0 · differential SQLi detection, no extraction
+  sqlhound 1.13.0 · differential SQLi detection, no extraction
   target  GET http://127.0.0.1:18080/search
   mode    command=scan tasks=1 repeats=2 delay=150ms orm=off timing=off
 
@@ -210,7 +216,7 @@ Résultat attendu sur le lab : `search` et `invoices` produisent un oracle repro
 
 ## Benchmark
 
-`bench/benchmark.py` rejoue 33 scénarios ground-truth contre le lab (lab frais par scénario) et mesure recall, faux positifs et coût en requêtes : **33/33, recall 21/21, 0 faux positif sur 9 surfaces safe, 1008 requêtes**. Résultats internes : [docs/benchmark.md](docs/benchmark.md) ; comparaison externe DVWA/WebGoat/Juice Shop face à sqlmap et Ghauri : [docs/external-benchmark.md](docs/external-benchmark.md).
+`bench/benchmark.py` rejoue 40 scénarios ground-truth contre le lab (lab frais par scénario) et mesure recall, faux positifs et coût en requêtes : **40/40, recall 27/27, 0 faux positif sur 10 surfaces safe, 1089 requêtes**. Résultats internes : [docs/benchmark.md](docs/benchmark.md) ; comparaison externe DVWA/WebGoat/Juice Shop face à sqlmap et Ghauri : [docs/external-benchmark.md](docs/external-benchmark.md).
 
 ## Roadmap
 

@@ -31,7 +31,11 @@ pub(crate) fn run() {
         .into_iter()
         .filter(|p| cfg.only_param.as_deref().is_none_or(|only| p.matches(only)))
         .collect();
-    if params.is_empty() && cfg.orm_relations.is_empty() && cfg.second_order.is_none() && !cfg.crawl
+    if params.is_empty()
+        && cfg.orm_relations.is_empty()
+        && cfg.second_order.is_none()
+        && !cfg.crawl
+        && !cfg.header_probes
     {
         eprintln!("error: parameter not found in URL, JSON body, or form body");
         std::process::exit(2);
@@ -45,6 +49,21 @@ pub(crate) fn run() {
         }
     };
 
+    if let Some(port) = cfg.oob_listen {
+        match start_oob_listener(port) {
+            Ok(hits) => scanner.oob_hits = Some(hits),
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if cfg.login_url.is_some() {
+        if let Err(e) = scanner.relogin() {
+            eprintln!("error: login failed: {e}");
+            std::process::exit(1);
+        }
+    }
     let mut discovery: Option<CrawlOutcome> = if cfg.crawl {
         let mut outcome = crawl(&mut scanner, &cfg);
         if cfg.api_discovery {
@@ -82,15 +101,58 @@ pub(crate) fn run() {
         std::process::exit(2);
     }
 
+    let header_params: Vec<TargetParam> = if cfg.header_probes && !cfg.canary_graph {
+        header_target_params(&cfg)
+            .into_iter()
+            .filter(|p| cfg.only_param.as_deref().is_none_or(|only| p.matches(only)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let base_tasks = if cfg.crawl {
         crawl_tasks.len()
     } else {
         params.len()
-    };
-    let total = base_tasks
+    } + header_params.len();
+    let mut total = base_tasks
         + cfg.orm_relations.len()
         + cfg.cross_canaries.len()
         + usize::from(cfg.second_order.is_some());
+    // Resume: load finished findings for this exact target.
+    let session_target = format!("{method} {target}");
+    let mut loaded_findings: Vec<Finding> = Vec::new();
+    if let Some(path) = &cfg.session_file {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(doc) = serde_json::from_str::<Value>(&text) {
+                if doc.get("target").and_then(|t| t.as_str()) == Some(session_target.as_str()) {
+                    if let Some(items) = doc.get("findings").and_then(|f| f.as_array()) {
+                        for item in items {
+                            loaded_findings.push(Finding {
+                                param: item
+                                    .get("param")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                score: item.get("score").and_then(|v| v.as_i64()).unwrap_or(0)
+                                    as i32,
+                                evidence: item
+                                    .get("evidence")
+                                    .and_then(|v| v.as_array())
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(|e| e.as_str().map(|x| x.to_string()))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let done_labels: std::collections::HashSet<String> =
+        loaded_findings.iter().map(|f| f.param.clone()).collect();
     let mode = if cfg.canary_graph {
         format!(
             "command={} canary-graph repeats={} delay={}ms crawl_pages={crawl_pages} identities={} (writes markers in POST forms)",
@@ -100,10 +162,11 @@ pub(crate) fn run() {
         )
     } else {
         format!(
-            "command={} tasks={total} repeats={} delay={}ms orm={} timing={} deep={}{}",
+            "command={} tasks={total} repeats={} delay={}ms threads={} orm={} timing={} deep={}{}",
             cfg.command.name(),
             cfg.repeats,
             cfg.delay_ms,
+            cfg.threads,
             if cfg.orm_probes { "on" } else { "off" },
             if cfg.allow_timing { "on" } else { "off" },
             if cfg.deep { "on" } else { "off" },
@@ -125,7 +188,7 @@ pub(crate) fn run() {
         )
     };
     ui.header(&method, &target, &mode);
-    let mut findings: Vec<Finding> = Vec::new();
+    let mut findings: Vec<Finding> = loaded_findings;
     let mut index = 0usize;
     macro_rules! run_task {
         ($label:expr, $result:expr) => {{
@@ -135,6 +198,18 @@ pub(crate) fn run() {
                 Ok(f) => {
                     ui.render_finding(&f);
                     findings.push(f);
+                    if let Some(path) = &cfg.session_file {
+                        let doc = serde_json::json!({
+                            "target": session_target,
+                            "findings": findings.iter().map(|x| serde_json::json!({
+                                "param": x.param, "score": x.score, "evidence": x.evidence,
+                            })).collect::<Vec<_>>(),
+                        });
+                        let tmp = format!("{path}.tmp");
+                        if std::fs::write(&tmp, doc.to_string()).is_ok() {
+                            let _ = std::fs::rename(&tmp, path);
+                        }
+                    }
                 }
                 Err(e) => {
                     eprintln!("error: scan failed: {e}");
@@ -156,28 +231,139 @@ pub(crate) fn run() {
                 std::process::exit(1);
             }
         }
-    } else if cfg.crawl {
-        for task in &crawl_tasks {
-            scanner.set_target(task.url.clone(), task.method.clone(), task.body.clone());
-            let label = format!(
-                "{} [{} {} via {}]",
-                task.param.label(),
-                task.method,
-                task.url.path,
-                task.source
-            );
-            let result = scanner.scan_param(&task.param).map(|mut f| {
-                f.param = label.clone();
-                f
+    } else {
+        // Unified work list: crawl tasks carry their own target,
+        // direct params use the seed target.
+        struct Work<'w> {
+            label: String,
+            url: Url,
+            method: String,
+            body: Option<BodyKind>,
+            param: &'w TargetParam,
+        }
+        let mut work: Vec<Work> = if cfg.crawl {
+            crawl_tasks
+                .iter()
+                .map(|task| Work {
+                    label: format!(
+                        "{} [{} {} via {}]",
+                        task.param.label(),
+                        task.method,
+                        task.url.path,
+                        task.source
+                    ),
+                    url: task.url.clone(),
+                    method: task.method.clone(),
+                    body: task.body.clone(),
+                    param: &task.param,
+                })
+                .collect()
+        } else {
+            params
+                .iter()
+                .map(|param| Work {
+                    label: param.label(),
+                    url: cfg.url.clone(),
+                    method: cfg.method.clone(),
+                    body: cfg.body.clone(),
+                    param,
+                })
+                .collect()
+        };
+        for param in &header_params {
+            work.push(Work {
+                label: param.label(),
+                url: cfg.url.clone(),
+                method: cfg.method.clone(),
+                body: cfg.body.clone(),
+                param,
             });
-            run_task!(&label, result);
+        }
+        let before = work.len();
+        work.retain(|item| !done_labels.contains(&item.label));
+        total -= before - work.len();
+        if cfg.threads > 1 && work.len() > 1 {
+            // Parallel workers, each with its own scanner/client;
+            // a shared counter keeps the global request cap honest.
+            // Findings render in task order once workers finish.
+            let shared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(scanner.requests));
+            let workers = cfg.threads.min(work.len());
+            let results: Vec<(usize, Result<Finding, String>, usize)> =
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::new();
+                    for w in 0..workers {
+                        let shared = shared.clone();
+                        let cfg_ref = &cfg;
+                        let session = scanner.session_cookies.clone();
+                        let oob = scanner.oob_hits.clone();
+                        let work_ref = &work;
+                        handles.push(scope.spawn(move || {
+                            let mut out = Vec::new();
+                            let mut worker = match Scanner::new(cfg_ref) {
+                                Ok(mut sc) => {
+                                    sc.shared_requests = Some(shared);
+                                    sc.session_cookies = session;
+                                    sc.oob_hits = oob;
+                                    sc
+                                }
+                                Err(e) => {
+                                    return vec![(usize::MAX, Err(e), 0)];
+                                }
+                            };
+                            let mut i = w;
+                            while i < work_ref.len() {
+                                let item = &work_ref[i];
+                                worker.set_target(
+                                    item.url.clone(),
+                                    item.method.clone(),
+                                    item.body.clone(),
+                                );
+                                let result = worker.scan_param(item.param).map(|mut f| {
+                                    f.param = item.label.clone();
+                                    f
+                                });
+                                out.push((i, result, worker.requests));
+                                i += workers;
+                            }
+                            out
+                        }));
+                    }
+                    let mut all = Vec::new();
+                    for h in handles {
+                        if let Ok(part) = h.join() {
+                            all.extend(part);
+                        }
+                    }
+                    all.sort_by_key(|(i, _, _)| *i);
+                    all
+                });
+            // The shared counter is the truth for total requests.
+            scanner.requests = shared.load(std::sync::atomic::Ordering::Relaxed);
+            for (i, result, _) in results {
+                if i == usize::MAX {
+                    if let Err(e) = result {
+                        eprintln!("error: scan failed: {e}");
+                        std::process::exit(1);
+                    }
+                    continue;
+                }
+                let label = work[i].label.clone();
+                run_task!(&label, result);
+            }
+        } else {
+            for item in &work {
+                scanner.set_target(item.url.clone(), item.method.clone(), item.body.clone());
+                let label = item.label.clone();
+                run_task!(
+                    &label,
+                    scanner.scan_param(item.param).map(|mut f| {
+                        f.param = label.clone();
+                        f
+                    })
+                );
+            }
         }
         scanner.set_target(cfg.url.clone(), cfg.method.clone(), cfg.body.clone());
-    } else {
-        for param in &params {
-            let label = param.label();
-            run_task!(&label, scanner.scan_param(param));
-        }
     }
     for spec in &cfg.orm_relations {
         let label = format!("{} [relation]", spec.display());

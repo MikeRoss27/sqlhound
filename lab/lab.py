@@ -455,8 +455,58 @@ class Handler(BaseHTTPRequestHandler):
             host = self.headers.get("Host", "127.0.0.1")
             return self.send_html(
                 f"<urlset><url><loc>http://{host}/hidden-search?q=books</loc></url></urlset>")
+        if path == "/oob-search":
+            # Simulated DB-side HTTP callback: any URL in q is fetched.
+            q = params.get("q", "")
+            m = re.search(r"https?://[^'\s]+", q)
+            if m:
+                try:
+                    import urllib.request as _u
+                    _u.urlopen(m.group(0), timeout=2).read()
+                except Exception:
+                    pass
+            return self.send_json(200, {"count": 1, "results": ["apple"]})
+        if path == "/login":
+            if params.get("user") == "alice" and params.get("pass") == "wonderland" \
+                    and params.get("csrf_token") == "lab-csrf":
+                body = b"<html><body>Welcome</body></html>"
+                self.send_response(200)
+                self.send_header("Set-Cookie", "session=auth-session; Path=/")
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            return self.send_html(
+                '<form action="/login" method="post">'
+                '<input type="hidden" name="csrf_token" value="lab-csrf">'
+                '<input name="user"><input type="password" name="pass"></form>')
+        if path == "/auth-search":
+            if "session=auth-session" not in cookie:
+                return self.send_json(401, {"error": "unauthorized"})
+            return self.search(params.get("q", ""))
+        if path in ("/multipart-search", "/xml-search"):
+            return self.search(params.get("q", ""))
+        if path == "/header-search":
+            return self.deep_search("or", self.headers.get("X-Forwarded-For", ""))
+        if path == "/cookie-search":
+            pref = ""
+            for pair in cookie.split(";"):
+                if pair.strip().startswith("pref="):
+                    pref = pair.strip()[5:]
+            from urllib.parse import unquote as _uq
+            return self.deep_search("or", _uq(pref))
+        if path == "/junk-search":
+            # Generic input validation: any weird character 500s,
+            # including the junk control. Not SQLi.
+            q = params.get("q", "")
+            if any(c in q for c in "'\"#!!"):
+                return self.send_json(500, {"error": "invalid characters in input"})
+            return self.send_json(200, {"count": 1, "results": ["apple"]})
         if path == "/hidden-search":
             return self.search(params.get("q", ""))
+        if path.startswith("/orders/"):
+            return self.product(unquote(path.rsplit("/", 1)[-1]))
         if path.startswith("/products/"):
             return self.product(unquote(path.rsplit("/", 1)[-1]))
         if path == "/account/logout":
@@ -546,6 +596,7 @@ const OPENAPI_URL = '/openapi.json';
 async function search(q) {
   return fetch(`${API_BASE}/search?q=${encodeURIComponent(q)}`);
 }
+const routes = [{ path: "/orders/:id" }, { path: "/products/:id" }];
 async function invoices() {
   return axios.get('/api/invoices?sort=createdAt');
 }
@@ -656,7 +707,17 @@ async function invoices() {
         length = int(self.headers.get("Content-Length", 0))
         raw = self.rfile.read(length) if length else b""
         content_type = self.headers.get("Content-Type", "")
-        if "application/x-www-form-urlencoded" in content_type:
+        if "multipart/form-data" in content_type:
+            text = raw.decode("utf-8", "replace")
+            params = dict(re.findall(
+                r'Content-Disposition: form-data; name="([^"]+)"\r\n\r\n(.*?)\r\n--',
+                text, re.S))
+        elif "xml" in content_type:
+            text = raw.decode("utf-8", "replace")
+            m = re.search(r"<q>(.*?)</q>", text, re.S)
+            from html import unescape as _un
+            params = {"q": _un(m.group(1)) if m else ""}
+        elif "application/x-www-form-urlencoded" in content_type:
             qs = parse_qs(raw.decode("utf-8", "replace"))
             params = {k: v[0] for k, v in qs.items()}
         else:

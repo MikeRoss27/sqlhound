@@ -184,6 +184,63 @@ pub(crate) fn sql_error(body: &str) -> Option<&'static str> {
     SIGS.iter().find(|s| b.contains(**s)).copied()
 }
 
+/// DBMS fingerprint from an error body, when the signature is
+/// specific enough to name one.
+pub(crate) fn dbms_from_error(body: &str) -> Option<&'static str> {
+    let b = body.to_ascii_lowercase();
+    for (needle, dbms) in [
+        ("postgresql", "PostgreSQL"),
+        ("pg_query", "PostgreSQL"),
+        ("mysql", "MySQL/MariaDB"),
+        ("mariadb", "MySQL/MariaDB"),
+        ("sqlite", "SQLite"),
+        ("ora-", "Oracle"),
+        ("microsoft sql", "MSSQL"),
+        ("sql server", "MSSQL"),
+        ("odbc", "ODBC"),
+    ] {
+        if b.contains(needle) {
+            return Some(dbms);
+        }
+    }
+    None
+}
+
+/// Tamper transforms applied to probe values (never baselines).
+pub(crate) fn tamper_value(value: &str, tampers: &[String]) -> String {
+    let mut out = value.to_string();
+    for tamper in tampers {
+        out = match tamper.as_str() {
+            "space2comment" => out.replace(' ', "/**/"),
+            "randomcase" => out
+                .chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    if c.is_ascii_alphabetic() && i % 2 == 0 {
+                        c.to_ascii_uppercase()
+                    } else if c.is_ascii_alphabetic() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect(),
+            "between" => out
+                .replace("'1'='1", "'1' BETWEEN '0' AND '2'")
+                .replace("'1'='2", "'1' BETWEEN '2' AND '3'")
+                .replace("1=1", "2 BETWEEN 1 AND 3")
+                .replace("1=2", "2 BETWEEN 3 AND 4"),
+            "charencode" => out
+                .bytes()
+                .map(|b| format!("%{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(""),
+            _ => out,
+        };
+    }
+    out
+}
+
 pub(crate) fn is_identifier_param(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     [

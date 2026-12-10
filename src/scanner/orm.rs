@@ -88,7 +88,11 @@ pub(crate) fn orm_probe_pairs(param: &TargetParam) -> Vec<OrmPair> {
                 });
             }
         }
-        Location::GraphQLInline(_, _) | Location::Path(_) => {
+        Location::GraphQLInline(_, _)
+        | Location::Path(_)
+        | Location::Header(_)
+        | Location::Cookie(_)
+        | Location::Xml(_, _) => {
             // A typed GraphQL argument cannot become an operator object
             // without changing the document shape; no ORM pairs here.
         }
@@ -415,6 +419,19 @@ impl<'a> Scanner<'a> {
                     "application/x-www-form-urlencoded".to_string(),
                 ))
             }
+            Some(BodyKind::Multipart(params)) => {
+                let mut form = params.clone();
+                if let RelationPayload::ExtraKey(key, value) = payload {
+                    form.push((key.clone(), value.clone()));
+                }
+                Some(build_multipart_body(&form))
+            }
+            Some(BodyKind::Xml(xml)) => {
+                if let RelationPayload::ExtraKey(key, value) = payload {
+                    query.push((key.clone(), value.clone()));
+                }
+                Some((xml.clone(), "application/xml".to_string()))
+            }
             Some(BodyKind::Raw(raw, content_type)) => {
                 if let RelationPayload::ExtraKey(key, value) = payload {
                     query.push((key.clone(), value.clone()));
@@ -716,6 +733,15 @@ mod tests {
             only_param: None,
             authorized: false,
             orm_probes: false,
+            header_probes: false,
+            proxy: None,
+            login_url: None,
+            login_data: None,
+            session_file: None,
+            tamper: vec![],
+            oob_listen: None,
+            oob_host: None,
+            render_cmd: None,
             orm_relations: vec![own],
             orm_relation_root: vec![],
             cross_canaries: vec![cross],
@@ -724,6 +750,7 @@ mod tests {
             second_order: None,
             allow_timing: false,
             deep: false,
+            threads: 1,
             delay_ms: 0,
             repeats: 2,
             out: None,

@@ -52,6 +52,8 @@ pub(crate) const CLI_VALUE_FLAGS: &[&str] = &[
     "--data-json",
     "--form-body",
     "--data-form",
+    "--data-multipart",
+    "--data-xml",
     "--graphql-query",
     "--gql-query",
     "--graphql-variables",
@@ -79,6 +81,7 @@ pub(crate) const CLI_VALUE_FLAGS: &[&str] = &[
     "--so-trigger-header",
     "--trigger-header",
     "--delay-ms",
+    "--threads",
     "--delay",
     "--repeats",
     "--out",
@@ -97,6 +100,15 @@ pub(crate) const CLI_BOOLEAN_FLAGS: &[&str] = &[
     "--insecure",
     "--authorized",
     "--orm-probes",
+    "--header-probes",
+    "--proxy",
+    "--login-url",
+    "--session-file",
+    "--tamper",
+    "--oob-listen",
+    "--render-cmd",
+    "--oob-host",
+    "--login-data",
     "--allow-timing",
     "--deep",
     "--json",
@@ -116,7 +128,7 @@ pub(crate) const BANNER: &str = r#"   _____ ____  __     __  ______  __  __ _   
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.11.0 · differential SQLi detection, no extraction"#;
+  sqlhound 1.13.0 · differential SQLi detection, no extraction"#;
 
 pub(crate) fn usage() -> &'static str {
     r#"   _____ ____  __     __  ______  __  __ _   __ ____
@@ -124,7 +136,7 @@ pub(crate) fn usage() -> &'static str {
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.11.0 · differential SQLi detection, no extraction
+  sqlhound 1.13.0 · differential SQLi detection, no extraction
 
 USAGE:
   sqlhound <COMMAND> [OPTIONS]
@@ -176,11 +188,31 @@ COMMON OPTIONS:
   -b, --cookie 'a=1; b=2'   cookie value, repeatable
   --param NAME              test only this parameter (name, leaf, or path)
   --orm-probes              ORM operator/lookup probes
+  --render-cmd CMD          render pages with an external headless
+                            browser; {url} is substituted, stdout
+                            is parsed as HTML (SPA support)
+  --oob-listen PORT         built-in OOB HTTP listener for callback
+                            confirmation (see --oob-host)
+  --oob-host HOST           host the target uses to reach the
+                            listener (default 127.0.0.1)
+  --tamper LIST             payload transforms: space2comment,
+                            randomcase, between, charencode
+  --session-file FILE       resume: skip finished tasks, findings
+                            are saved after each task
+  --login-url URL           log in first (CSRF hidden fields are
+                            harvested from the login page)
+  --login-data DATA         login form data (user=..&pass=..)
+  --proxy URL               HTTP/HTTPS/SOCKS5 proxy (e.g. Burp
+                            http://127.0.0.1:8080)
+  --header-probes           header/cookie injection surfaces
+                            (User-Agent, Referer, X-Forwarded-For,
+                            cookies from --cookie)
   --allow-timing            bounded timing probes (off by default)
   --deep                    extra payload families: OR, double-quote,
                             conditional-error, WAF comment-space,
                             numeric closings (more requests)
   --delay-ms, --delay N     delay between requests (default 150)
+  --threads N               parallel scan tasks, 1-16 (default 1)
   --repeats N               A/B repetitions (default 2)
   --authorized              required for non-localhost targets
   --insecure                accept self-signed TLS certificates (lab)
@@ -204,6 +236,8 @@ TARGET:
                             POST JSON object; nested scalar fields by path
   --form-body, --data-form DATA
                             POST form data (a=1&b=2)
+  --data-multipart DATA     POST multipart/form-data fields (a=1&b=2)
+  --data-xml XML            POST XML body; leaf text nodes are probed
   --graphql-query, --gql-query Q
                             POST GraphQL document; variables and inline
                             string arguments are probed
@@ -427,7 +461,7 @@ pub(crate) fn preprocess_cli_args(raw: Vec<String>) -> Result<CliAction, String>
                     },
                 };
             }
-            "version" => return Ok(CliAction::Print("sqlhound 1.11.0".to_string())),
+            "version" => return Ok(CliAction::Print("sqlhound 1.13.0".to_string())),
             "completions" => {
                 let shell = args
                     .get(1)
@@ -513,7 +547,7 @@ mod tests {
             CliAction::Run(_, _) => panic!("expected print"),
         }
         match preprocess_cli_args(vec!["version".into()]).unwrap() {
-            CliAction::Print(text) => assert_eq!(text, "sqlhound 1.11.0"),
+            CliAction::Print(text) => assert_eq!(text, "sqlhound 1.13.0"),
             CliAction::Run(_, _) => panic!("expected print"),
         }
         for shell in ["bash", "zsh", "fish"] {

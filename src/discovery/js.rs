@@ -396,6 +396,40 @@ pub(crate) fn js_discovery(source: &str, base: &Url, source_label: &str) -> JsDi
         graphql_urls: Vec::new(),
     };
     for lit in &strings {
+        // SPA route table mining: "/products/:id" style routes
+        // become path-parameter tasks even though no <a> exists.
+        if lit.value.starts_with('/')
+            && lit.value.contains("/:")
+            && lit
+                .value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/:_-".contains(c))
+        {
+            let concrete = lit
+                .value
+                .split('/')
+                .map(|seg| {
+                    if seg.starts_with(':') {
+                        "1".to_string()
+                    } else {
+                        seg.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            if let Some(url) = resolve_url(base, &concrete) {
+                for param in path_target_params(&url) {
+                    discovery.tasks.push(CrawlTask {
+                        param,
+                        url: url.clone(),
+                        method: "GET".into(),
+                        body: None,
+                        source: "spa-route".into(),
+                    });
+                }
+            }
+            continue;
+        }
         let Some(url) = normalize_js_endpoint(&lit.value, &consts, base) else {
             continue;
         };
