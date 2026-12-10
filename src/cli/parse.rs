@@ -78,6 +78,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         api_discovery: command == CommandKind::Discover,
         trigger_headers: vec![],
         trigger_cookies: vec![],
+        identities: vec![],
         command,
     };
     let mut i = 0;
@@ -88,7 +89,7 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("sqlhound 1.18.0");
+                println!("sqlhound 1.20.0");
                 std::process::exit(0);
             }
             "--url" | "-u" => {
@@ -291,6 +292,12 @@ pub(crate) fn parse_args() -> Result<Config, String> {
                 cfg.extract = Some(args.get(i).ok_or("--extract needs a target")?.clone());
             }
             "--deep" => cfg.deep = true,
+            "--identity" => {
+                i += 1;
+                let raw = args.get(i).ok_or("--identity needs name=cookie")?.clone();
+                let (name, cookie) = raw.split_once('=').ok_or("--identity needs name=cookie")?;
+                cfg.identities.push((name.to_string(), cookie.to_string()));
+            }
             "--profile" => {
                 i += 1;
                 let name = args.get(i).ok_or("--profile needs a value")?.clone();

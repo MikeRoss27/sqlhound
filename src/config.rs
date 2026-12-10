@@ -56,5 +56,7 @@ pub(crate) struct Config {
     /// second-order templates and the canary graph (admin trigger).
     pub(crate) trigger_headers: Vec<(String, String)>,
     pub(crate) trigger_cookies: Vec<String>,
+    /// Extra named identities (--identity name=cookie), base creds stripped.
+    pub(crate) identities: Vec<(String, String)>,
     pub(crate) command: CommandKind,
 }

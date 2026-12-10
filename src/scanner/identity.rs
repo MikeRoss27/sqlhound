@@ -34,6 +34,47 @@ pub(crate) fn trigger_identity_headers(cfg: &Config) -> Option<Vec<(String, Stri
     alternate_identity_headers(cfg, &cfg.trigger_headers, &cfg.trigger_cookies)
 }
 
+impl Scanner<'_> {
+    /// Generalized multi-identity differential: fetch the target
+    /// baseline under base and every named identity (base credentials
+    /// stripped, never mixed), twice each. An identity whose view
+    /// reproducibly diverges from base (cluster sim < 0.50) while
+    /// base stays stable is reported: content seen by one identity
+    /// and not another is the authorization surface to hunt next.
+    pub(crate) fn scan_identity_differential(&mut self) -> Result<Finding, String> {
+        let (url, body) = self.request_parts(None, None, None);
+        let (_, base1) = self.fetch_parts_h(url.clone(), body.clone(), None)?;
+        let (_, base2) = self.fetch_parts_h(url.clone(), body.clone(), None)?;
+        let base_stable = similarity_cluster(&base1, &base2);
+        let mut finding = Finding {
+            param: "identities [differential]".to_string(),
+            score: 0,
+            evidence: vec![format!(
+                "base view stable across repeats (cluster sim {base_stable:.2})"
+            )],
+            proof: vec![],
+        };
+        for (name, cookie) in self.cfg.identities.clone() {
+            let headers = alternate_identity_headers(self.cfg, &[], &[cookie]).unwrap_or_default();
+            let (_, view1) = self.fetch_parts_h(url.clone(), body.clone(), Some(&headers))?;
+            let (_, view2) = self.fetch_parts_h(url.clone(), body.clone(), Some(&headers))?;
+            let sim_base = similarity_cluster(&base1, &view1);
+            let sim_self = similarity_cluster(&view1, &view2);
+            if base_stable >= 0.85 && sim_self >= 0.85 && sim_base < 0.50 {
+                finding.score = finding.score.max(70);
+                finding.evidence.push(format!(
+                    "identity {name} sees a different view than base (sim {sim_base:.2}, self-stable {sim_self:.2}, reproduced twice)"
+                ));
+            } else {
+                finding.evidence.push(format!(
+                    "identity {name} view matches base (sim {sim_base:.2})"
+                ));
+            }
+        }
+        Ok(finding)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +135,7 @@ mod tests {
             api_discovery: false,
             trigger_headers: vec![],
             trigger_cookies: vec![],
+            identities: vec![],
             command: CommandKind::Legacy,
         };
         // No trigger identity supplied: single-identity graph.

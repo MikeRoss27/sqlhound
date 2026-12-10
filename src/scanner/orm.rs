@@ -826,6 +826,7 @@ mod tests {
             api_discovery: false,
             trigger_headers: vec![],
             trigger_cookies: vec![],
+            identities: vec![],
             command: CommandKind::Legacy,
         };
         let headers = tenant_b_identity_headers(&cfg).unwrap();

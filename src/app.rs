@@ -117,7 +117,8 @@ pub(crate) fn run() {
     let mut total = base_tasks
         + cfg.orm_relations.len()
         + cfg.cross_canaries.len()
-        + usize::from(cfg.second_order.is_some());
+        + usize::from(cfg.second_order.is_some())
+        + usize::from(!cfg.identities.is_empty());
     // Resume: load finished findings for this exact target.
     let session_target = format!("{method} {target}");
     let mut loaded_findings: Vec<Finding> = Vec::new();
@@ -381,6 +382,12 @@ pub(crate) fn run() {
     }
     if cfg.second_order.is_some() {
         run_task!("second-order [store->trigger]", scanner.scan_second_order());
+    }
+    if !cfg.identities.is_empty() {
+        run_task!(
+            "identities [differential]",
+            scanner.scan_identity_differential()
+        );
     }
 
     // Persistent application model: merge this run into the map.

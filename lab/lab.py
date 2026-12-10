@@ -314,6 +314,12 @@ class Handler(BaseHTTPRequestHandler):
                         field("search", [arg("q")], "SearchResult"),
                         field("invoices", [arg("sort")], "Invoice"),
                         field("safe", [arg("q")], "SafeResult"),
+                        {"name": "products", "args": [
+                            {"name": "where", "defaultValue": None,
+                             "type": tref("INPUT_OBJECT", "ProductWhereInput")},
+                            {"name": "orderBy", "defaultValue": None,
+                             "type": tref("INPUT_OBJECT", "ProductOrderInput")},
+                        ], "type": tref("OBJECT", "Product")},
                     ], "inputFields": None, "enumValues": None},
                     {"name": "SearchResult", "kind": "OBJECT", "fields": [
                         scalar_field("id", "ID"), scalar_field("title"),
@@ -325,6 +331,19 @@ class Handler(BaseHTTPRequestHandler):
                     {"name": "SafeResult", "kind": "OBJECT", "fields": [
                         scalar_field("value"),
                     ], "inputFields": None, "enumValues": None},
+                    {"name": "Product", "kind": "OBJECT", "fields": [
+                        scalar_field("id", "ID"), scalar_field("name"),
+                    ], "inputFields": None, "enumValues": None},
+                    {"name": "ProductWhereInput", "kind": "INPUT_OBJECT",
+                     "fields": None, "enumValues": None,
+                     "inputFields": [
+                         {"name": "name_contains", "defaultValue": None,
+                          "type": tref("SCALAR", "String")}]},
+                    {"name": "ProductOrderInput", "kind": "INPUT_OBJECT",
+                     "fields": None, "enumValues": None,
+                     "inputFields": [
+                         {"name": "sort", "defaultValue": None,
+                          "type": tref("SCALAR", "String")}]},
                     {"name": "String", "kind": "SCALAR", "fields": None,
                      "inputFields": None, "enumValues": None},
                     {"name": "ID", "kind": "SCALAR", "fields": None,
@@ -393,6 +412,25 @@ class Handler(BaseHTTPRequestHandler):
             if all(conditions):
                 return data("orders", [{"id": 1, "status": "paid"}, {"id": 2, "status": "paid"}])
             return data("orders", [])
+
+        if "products" in query:
+            # where/orderBy input objects: nested inline strings flow
+            # into LIKE and ORDER BY like a real resolver would.
+            def nested(key):
+                m = re.search(key + r'\s*:\s*("(?:\\.|[^"\\])*")', query)
+                return json.loads(m.group(1)) if m else ""
+            name_q = nested("name_contains")
+            sort = nested("sort") or "createdAt"
+            rows = [{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}]
+            if "CASE WHEN 1=2" in sort:
+                rows = list(reversed(rows))
+            elif sort not in ("createdAt", "id", "name") and "CASE WHEN 1=1" not in sort:
+                return error(f"unknown column {sort}")
+            if "' AND '1'='2" in name_q or "AND 1=2" in name_q:
+                return data("products", [])
+            if "'" in name_q and "AND '1'='1" not in name_q and "AND 1=1" not in name_q:
+                return error("You have an error in your SQL syntax near quote")
+            return data("products", rows)
 
         if "safe" in query:
             return data("safe", ["alpha", "beta", "gamma"])

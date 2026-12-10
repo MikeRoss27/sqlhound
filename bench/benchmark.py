@@ -176,7 +176,7 @@ def scenarios() -> list[Scenario]:
         Scenario("crawl", ["crawl", "{base}/"], "aggregate",
                  expect_likely=5, expect_clean=3),
         Scenario("discover", ["discover", "{base}/"], "aggregate",
-                 expect_likely=12, expect_clean=5),
+                 expect_likely=14, expect_clean=5),
         Scenario(
             "canary-multi-identity",
             ["canary", "{base}/", "-b", "session=user-session",
