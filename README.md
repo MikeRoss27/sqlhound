@@ -4,7 +4,7 @@
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.13.0 · differential SQLi detection, no extraction
+  sqlhound 1.15.0 · differential SQLi detection, no extraction
 ```
 
 Scanner de détection SQLi en Rust, pensé pour les surfaces modernes et la réduction des faux positifs. Contrairement aux scanners blind classiques centrés sur l'extraction, sqlhound cherche d'abord un **oracle différentiel reproductible**.
@@ -75,7 +75,7 @@ Sortie pensée pour le terminal et les scripts :
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.13.0 · differential SQLi detection, no extraction
+  sqlhound 1.15.0 · differential SQLi detection, no extraction
   target  GET http://127.0.0.1:18080/search
   mode    command=scan tasks=1 repeats=2 delay=150ms orm=off timing=off
 
@@ -216,7 +216,7 @@ Résultat attendu sur le lab : `search` et `invoices` produisent un oracle repro
 
 ## Benchmark
 
-`bench/benchmark.py` rejoue 40 scénarios ground-truth contre le lab (lab frais par scénario) et mesure recall, faux positifs et coût en requêtes : **40/40, recall 27/27, 0 faux positif sur 10 surfaces safe, 1089 requêtes**. Résultats internes : [docs/benchmark.md](docs/benchmark.md) ; comparaison externe DVWA/WebGoat/Juice Shop face à sqlmap et Ghauri : [docs/external-benchmark.md](docs/external-benchmark.md).
+`bench/benchmark.py` rejoue 45 scénarios ground-truth contre le lab (lab frais par scénario) et mesure recall, faux positifs et coût en requêtes : **45/45, recall 32/32, 0 faux positif sur 10 surfaces safe, 1502 requêtes**. Résultats internes : [docs/benchmark.md](docs/benchmark.md) ; comparaison externe DVWA/WebGoat/Juice Shop face à sqlmap et Ghauri : [docs/external-benchmark.md](docs/external-benchmark.md).
 
 ## Roadmap
 

@@ -73,6 +73,18 @@ class Handler(BaseHTTPRequestHandler):
         names = [r[0] for r in rows]
         return self.send_json(200, {"count": len(names), "results": names})
 
+    def sqlite_surface(self, template, q):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE products (id INTEGER, name TEXT)")
+        db.executemany("INSERT INTO products VALUES (?, ?)",
+                       [(1, "apple"), (2, "banana"), (3, "cherry")])
+        try:
+            rows = db.execute(template.format(q=q)).fetchall()
+        except sqlite3.Error as exc:
+            return self.send_json(500, {"error": f"SQL syntax error: {exc}"})
+        names = [r[0] for r in rows]
+        return self.send_json(200, {"count": len(names), "results": names})
+
     def deep_search(self, kind, q):
         """Real SQLite surfaces for --deep payload families:
         or-search (non-matching baseline), dq-search (double-quoted
@@ -455,6 +467,44 @@ class Handler(BaseHTTPRequestHandler):
             host = self.headers.get("Host", "127.0.0.1")
             return self.send_html(
                 f"<urlset><url><loc>http://{host}/hidden-search?q=books</loc></url></urlset>")
+        if path == "/error-pg":
+            q = params.get("q", "")
+            m = re.search(r"CAST\('(sh[0-9a-f]+)' AS int\)", q)
+            if m:
+                return self.send_json(500, {"error":
+                    f'PostgreSQL invalid input syntax for integer: "{m.group(1)}"'})
+            if "'" in q:
+                return self.send_json(500, {"error": "PostgreSQL syntax error"})
+            return self.send_json(200, {"count": 1, "results": ["apple"]})
+        if path == "/union-search":
+            q = params.get("q", "")
+            m = re.search(r"ORDER BY (\d+)", q)
+            if m:
+                if int(m.group(1)) > 3:
+                    return self.send_json(500, {"error": "SQL syntax error: ordinal out of range"})
+                return self.send_json(200, {"count": 1, "results": ["apple"]})
+            m = re.search(r"UNION ALL SELECT (.+?)--", q)
+            if m:
+                cols = [c.strip() for c in m.group(1).split(",")]
+                if len(cols) != 3:
+                    return self.send_json(500, {"error": "SQL syntax error: column count"})
+                row = [c.strip("'") if c.startswith("'") else None for c in cols]
+                return self.send_json(200, {"count": 1, "results": row})
+            if "'" in q:
+                return self.send_json(500, {"error": "SQL syntax error"})
+            return self.send_json(200, {"count": 1, "results": ["apple"]})
+        if path == "/paren-search":
+            return self.sqlite_surface(
+                "SELECT name FROM products WHERE (name='{q}') ORDER BY name",
+                params.get("q", ""))
+        if path == "/sort-backtick":
+            return self.sqlite_surface(
+                "SELECT name FROM products ORDER BY `{q}`",
+                params.get("sort", "name"))
+        if path == "/limit-search":
+            return self.sqlite_surface(
+                "SELECT name FROM products ORDER BY name LIMIT {q}",
+                params.get("limit", "3"))
         if path == "/oob-search":
             # Simulated DB-side HTTP callback: any URL in q is fetched.
             q = params.get("q", "")

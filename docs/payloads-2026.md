@@ -51,3 +51,13 @@ positives on 9 negatives.
   normalization): only worth it with a WAF in the loop to measure.
 - Header/cookie injection surfaces, polyglots, OAST: out of the
   current parameter model.
+
+## v1.14 (research agents, boolean/identifier)
+
+Rebalanced closings without comment (`') AND ('1'='1`, LIKE and
+double-paren variants), `-- -` instead of `-- ` everywhere, OR
+promotion when quote_error proves SQL parsing, one probable closing
+pair when errors are suppressed, identifier direction pairs
+(bare/backtick/bracket/double-quote), LIMIT CASE pair gated by
+parameter name. Error-canary per DBMS and UNION canary implemented in v1.15
+(--deep, score<70; error-canary also needs quote_error).

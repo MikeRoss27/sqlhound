@@ -128,7 +128,7 @@ pub(crate) const BANNER: &str = r#"   _____ ____  __     __  ______  __  __ _   
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.13.0 · differential SQLi detection, no extraction"#;
+  sqlhound 1.15.0 · differential SQLi detection, no extraction"#;
 
 pub(crate) fn usage() -> &'static str {
     r#"   _____ ____  __     __  ______  __  __ _   __ ____
@@ -136,7 +136,7 @@ pub(crate) fn usage() -> &'static str {
   \__ \/ / / / /    / /_/ / / / / / / /  |/ / / / /
  ___/ / /_/ / /___ / __  / /_/ / /_/ / /|  / /_/ /
 /____/\___\_\_____/_/ /_/\____/\____/_/ |_/_____/
-  sqlhound 1.13.0 · differential SQLi detection, no extraction
+  sqlhound 1.15.0 · differential SQLi detection, no extraction
 
 USAGE:
   sqlhound <COMMAND> [OPTIONS]
@@ -461,7 +461,7 @@ pub(crate) fn preprocess_cli_args(raw: Vec<String>) -> Result<CliAction, String>
                     },
                 };
             }
-            "version" => return Ok(CliAction::Print("sqlhound 1.13.0".to_string())),
+            "version" => return Ok(CliAction::Print("sqlhound 1.15.0".to_string())),
             "completions" => {
                 let shell = args
                     .get(1)
@@ -547,7 +547,7 @@ mod tests {
             CliAction::Run(_, _) => panic!("expected print"),
         }
         match preprocess_cli_args(vec!["version".into()]).unwrap() {
-            CliAction::Print(text) => assert_eq!(text, "sqlhound 1.13.0"),
+            CliAction::Print(text) => assert_eq!(text, "sqlhound 1.15.0"),
             CliAction::Run(_, _) => panic!("expected print"),
         }
         for shell in ["bash", "zsh", "fish"] {
