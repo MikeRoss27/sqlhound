@@ -185,6 +185,9 @@ impl Ui {
                 self.paint("32", "no likely injection found")
             );
         }
+        for chain in attack_chains(findings) {
+            println!("  {:<7} {}", "chain", chain);
+        }
     }
 }
 
@@ -242,6 +245,54 @@ fn next_banner_index() -> u64 {
     current
 }
 
+/// Attack-chain graph: link confirmed findings into paths an
+/// attacker would actually walk (identity view -> injectable
+/// surface -> stored trigger / cross-tenant), instead of isolated
+/// findings. Only score>=70 nodes form chains.
+pub(crate) fn attack_chains(findings: &[Finding]) -> Vec<String> {
+    let strong: Vec<&Finding> = findings.iter().filter(|f| f.score >= 70).collect();
+    let has = |needle: &str| {
+        strong
+            .iter()
+            .find(|f| f.param.to_ascii_lowercase().contains(needle))
+            .map(|f| f.param.clone())
+    };
+    let identity = has("identities");
+    let second = has("second-order").or_else(|| has("canary"));
+    let cross = has("cross-tenant");
+    let sqli: Vec<String> = strong
+        .iter()
+        .filter(|f| {
+            let p = f.param.to_ascii_lowercase();
+            !p.contains("identities") && !p.contains("second-order") && !p.contains("cross")
+        })
+        .map(|f| f.param.clone())
+        .collect();
+    let mut chains = Vec::new();
+    if let (Some(id), Some(first)) = (&identity, sqli.first()) {
+        chains.push(format!(
+            "identity differential ({id}) -> injectable surface ({first})"
+        ));
+    }
+    if let (Some(sec), Some(first)) = (&second, sqli.first()) {
+        chains.push(format!(
+            "stored payload ({sec}) -> trigger surface ({first})"
+        ));
+    }
+    if let (Some(cr), Some(first)) = (&cross, sqli.first()) {
+        chains.push(format!(
+            "cross-tenant filter ({cr}) -> injectable surface ({first})"
+        ));
+    }
+    if sqli.len() > 1 {
+        chains.push(format!(
+            "multiple injectable surfaces: {}",
+            sqli.join(" + ")
+        ));
+    }
+    chains
+}
+
 pub(crate) fn build_json_report(
     command: &str,
     target: &str,
@@ -251,7 +302,7 @@ pub(crate) fn build_json_report(
 ) -> Value {
     serde_json::json!({
         "tool": "sqlhound",
-        "version": "1.17.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "command": command,
         "target": target,
         "requests": requests,
@@ -264,6 +315,7 @@ pub(crate) fn build_json_report(
             "evidence": f.evidence,
             "proof": f.proof,
         })).collect::<Vec<_>>(),
+        "attack_chains": attack_chains(findings),
     })
 }
 
@@ -278,6 +330,14 @@ pub(crate) fn build_markdown_report(
     report.push_str(&format!(
         "Target: `{method} {target}`  \nRequests: {requests}\n\n"
     ));
+    let chains = attack_chains(findings);
+    if !chains.is_empty() {
+        report.push_str("## Attack chains\n\n");
+        for chain in &chains {
+            report.push_str(&format!("- {chain}\n"));
+        }
+        report.push('\n');
+    }
     for f in findings {
         report.push_str(&format!(
             "## Parameter `{}` — score {} ({})\n\n",

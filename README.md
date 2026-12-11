@@ -16,7 +16,7 @@ GraphQL · ORM leak · second-order · multi-identity · replayable proof.
 
 [![CI](https://github.com/MikeRoss27/sqlhound/actions/workflows/ci.yml/badge.svg)](https://github.com/MikeRoss27/sqlhound/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.82%2B-orange)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/version-1.27.0-blue)](#)
+[![Version](https://img.shields.io/badge/version-1.28.0-blue)](#)
 [![Benchmark](https://img.shields.io/badge/lab%20benchmark-47%2F47-brightgreen)](docs/benchmark.md)
 [![False positives](https://img.shields.io/badge/false%20positives-0%2F10-brightgreen)](docs/benchmark.md)
 

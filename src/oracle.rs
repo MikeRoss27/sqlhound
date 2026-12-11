@@ -118,9 +118,24 @@ pub(crate) fn baseline_stability(baselines: &[Fingerprint]) -> (f64, f64) {
         .iter()
         .map(|fp| similarity(&baselines[0], fp))
         .fold(1.0_f64, f64::min);
+    // Stability is shift-insensitive (token-set Jaccard on cluster
+    // tokens): a rotating CSRF token inserted early in a large HTML
+    // page must not declare the baseline unstable.
     let cluster = baselines[1..]
         .iter()
-        .map(|fp| similarity_cluster(&baselines[0], fp))
+        .map(|fp| {
+            if fp.status != baselines[0].status {
+                return 0.0;
+            }
+            let sa: HashSet<&String> = baselines[0].cluster_tokens.iter().collect();
+            let sb: HashSet<&String> = fp.cluster_tokens.iter().collect();
+            let union = sa.union(&sb).count();
+            if union == 0 {
+                1.0
+            } else {
+                sa.intersection(&sb).count() as f64 / union as f64
+            }
+        })
         .fold(1.0_f64, f64::min);
     (raw, cluster)
 }
@@ -175,11 +190,9 @@ pub(crate) fn sql_error(body: &str) -> Option<&'static str> {
         "unknown column",
         "no such column",
         "ora-",
-        "postgresql",
-        "mysql",
-        "sqlite",
-        "odbc",
         "unterminated quoted",
+        "you have an error in your sql",
+        "quoted string not properly terminated",
     ];
     SIGS.iter().find(|s| b.contains(**s)).copied()
 }

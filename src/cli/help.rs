@@ -136,7 +136,7 @@ pub(crate) const BANNER: &str = r#"███████╗ ██████�
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.27.0 · differential SQLi detection, no extraction"#;
+  sqlhound 1.28.0 · differential SQLi detection, no extraction"#;
 
 /// BBS scene-style shaded banner (block gradient), colorized at
 /// render time with a cyan-to-green ANSI gradient.
@@ -178,7 +178,7 @@ pub(crate) fn usage() -> &'static str {
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.27.0 · differential SQLi detection, no extraction
+  sqlhound 1.28.0 · differential SQLi detection, no extraction
 
 USAGE:
   sqlhound <COMMAND> [OPTIONS]

@@ -14,12 +14,16 @@ impl<'a> Scanner<'a> {
     ) -> Result<(Option<String>, usize, bool), String> {
         let mut true_sims = Vec::new();
         let mut false_sims = Vec::new();
+        let mut true_lens = Vec::new();
+        let mut false_lens = Vec::new();
         let mut rounds = 0usize;
         for _ in 0..self.cfg.repeats {
             let (_, t) = self.fetch_value(param, true_value)?;
             let (_, f) = self.fetch_value(param, false_value)?;
             true_sims.push(oracle_sim(baselines, &t, use_cluster));
             false_sims.push(oracle_sim(baselines, &f, use_cluster));
+            true_lens.push(t.len);
+            false_lens.push(f.len);
             rounds += 1;
             if rounds >= 2 {
                 let t_min = true_sims.iter().cloned().fold(1.0_f64, f64::min);
@@ -47,7 +51,17 @@ impl<'a> Scanner<'a> {
         let f_max = false_sims.iter().cloned().fold(0.0_f64, f64::max);
         let f_min = false_sims.iter().cloned().fold(1.0_f64, f64::min);
         let t_max = true_sims.iter().cloned().fold(0.0_f64, f64::max);
-        if oracle_confirmed(t_min, f_max) {
+        // Large HTML pages: a disappearing result row barely moves
+        // token similarity, but reproducibly shortens the body while
+        // the true variant keeps baseline length.
+        let baseline_len = baselines.first().map(|b| b.len).unwrap_or(0);
+        let len_oracle = t_min > f_max
+            && baseline_len > 500
+            && true_lens.iter().all(|l| l.abs_diff(baseline_len) <= 60)
+            && false_lens
+                .iter()
+                .all(|l| *l + 20 < baseline_len && *l + 20 < *true_lens.iter().min().unwrap_or(l));
+        if oracle_confirmed(t_min, f_max) || len_oracle {
             let conf = oracle_confidence(t_min, f_max, rounds);
             Ok((Some(format!(
                 "{label}: true~baseline (min sim {t_min:.2}), false diverges (max sim {f_max:.2}), {rounds} A/B rounds, confidence {conf:.2}"
