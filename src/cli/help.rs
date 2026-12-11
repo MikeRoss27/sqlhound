@@ -115,6 +115,7 @@ pub(crate) const CLI_BOOLEAN_FLAGS: &[&str] = &[
     "--profile",
     "--identity",
     "--ai-probes",
+    "--waf-probe",
     "--so-id",
     "--budget",
     "--json",
@@ -135,7 +136,7 @@ pub(crate) const BANNER: &str = r#"███████╗ ██████�
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.25.0 · differential SQLi detection, no extraction"#;
+  sqlhound 1.27.0 · differential SQLi detection, no extraction"#;
 
 /// BBS scene-style shaded banner (block gradient), colorized at
 /// render time with a cyan-to-green ANSI gradient.
@@ -177,7 +178,7 @@ pub(crate) fn usage() -> &'static str {
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.25.0 · differential SQLi detection, no extraction
+  sqlhound 1.27.0 · differential SQLi detection, no extraction
 
 USAGE:
   sqlhound <COMMAND> [OPTIONS]
@@ -254,6 +255,7 @@ COMMON OPTIONS:
   --profile NAME            stealth | balanced | aggressive presets
   --identity NAME=COOKIE    extra identity for differential (repeatable)
   --ai-probes               text-to-SQL canary questions, capped POSSIBLE
+  --waf-probe               WAF fingerprint + measured tamper choice
   --so-id                   second-order numeric stored-ID variants
   --budget N                hard request budget for this run
   --deep                    extra payload families: OR, double-quote,

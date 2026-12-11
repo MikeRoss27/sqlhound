@@ -118,6 +118,103 @@ impl Scanner<'_> {
     }
 }
 
+impl Scanner<'_> {
+    /// WAF fingerprint, measured not guessed: send a classic payload
+    /// and each tamper variant, record which are blocked (403/406/429
+    /// or block-page signature) and which pass, classify the WAF
+    /// family from block-page signatures, and recommend the tamper
+    /// that measurably passes.
+    pub(crate) fn scan_waf_fingerprint(&mut self, param: &TargetParam) -> Result<Finding, String> {
+        let payload = format!("{}' AND '1'='1", param.value);
+        let variants: Vec<(String, String)> = vec![
+            ("plain".into(), payload.clone()),
+            (
+                "space2comment".into(),
+                tamper_value(&payload, &["space2comment".into()]),
+            ),
+            (
+                "randomcase".into(),
+                tamper_value(&payload, &["randomcase".into()]),
+            ),
+            (
+                "between".into(),
+                tamper_value(&payload, &["between".into()]),
+            ),
+            (
+                "charencode".into(),
+                tamper_value(&payload, &["charencode".into()]),
+            ),
+        ];
+        let mut finding = Finding {
+            param: "waf [fingerprint]".to_string(),
+            score: 0,
+            evidence: vec![],
+            proof: vec![],
+        };
+        let mut passing: Vec<String> = Vec::new();
+        let mut blocked_plain = false;
+        for (name, value) in variants {
+            let (url, body) = self.request_parts(Some((param, &value)), None, None);
+            let (resp, _) = self.fetch_parts_h(url, body, None)?;
+            let lower = resp.body.to_ascii_lowercase();
+            let family = if lower.contains("cloudflare") {
+                "Cloudflare"
+            } else if lower.contains("modsecurity") || lower.contains("mod_security") {
+                "ModSecurity"
+            } else if lower.contains("akamai") {
+                "Akamai"
+            } else if lower.contains("imperva") || lower.contains("incapsula") {
+                "Imperva"
+            } else if lower.contains("aws waf") || lower.contains("awswaf") {
+                "AWS WAF"
+            } else if lower.contains("blocked") || lower.contains("forbidden") {
+                "generic block page"
+            } else {
+                "unknown"
+            };
+            let blocked = matches!(resp.status, 403 | 406 | 429) || family != "unknown";
+            if name == "plain" {
+                blocked_plain = blocked;
+                finding.evidence.push(format!(
+                    "plain payload: status {} ({})",
+                    resp.status,
+                    if blocked { "blocked" } else { "passed" }
+                ));
+                if blocked {
+                    finding
+                        .evidence
+                        .push(format!("WAF family signature: {family}"));
+                }
+            } else if blocked {
+                finding
+                    .evidence
+                    .push(format!("tamper {name}: blocked (status {})", resp.status));
+            } else {
+                passing.push(name.clone());
+                finding
+                    .evidence
+                    .push(format!("tamper {name}: passed (status {})", resp.status));
+            }
+        }
+        if blocked_plain && !passing.is_empty() {
+            finding.score = 35;
+            finding.evidence.push(format!(
+                "measured evasion: use --tamper {} (plain blocked, variant passed)",
+                passing.join(",")
+            ));
+        } else if !blocked_plain {
+            finding
+                .evidence
+                .push("no WAF block measured on classic payload".to_string());
+        } else {
+            finding
+                .evidence
+                .push("all measured tamper variants blocked".to_string());
+        }
+        Ok(finding)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +243,7 @@ mod tests {
             orm_probes: false,
             header_probes: false,
             ai_probes: false,
+            waf_probe: false,
             so_id: false,
             budget: None,
             proxy: None,

@@ -131,7 +131,8 @@ pub(crate) fn run() {
         } else {
             1
         }
-        + usize::from(cfg.ai_probes && !params.is_empty());
+        + usize::from(cfg.ai_probes && !params.is_empty())
+        + usize::from(cfg.waf_probe && !params.is_empty());
     // Resume: load finished findings for this exact target.
     let session_target = format!("{method} {target}");
     let mut loaded_findings: Vec<Finding> = Vec::new();
@@ -396,6 +397,10 @@ pub(crate) fn run() {
     if cfg.second_order.is_some() {
         run_task!("second-order [store->trigger]", scanner.scan_second_order());
     }
+    if cfg.waf_probe && !params.is_empty() {
+        let param = params[0].clone();
+        run_task!("waf [fingerprint]", scanner.scan_waf_fingerprint(&param));
+    }
     if cfg.ai_probes && !params.is_empty() {
         let param = params[0].clone();
         run_task!("ai [text-to-sql]", scanner.scan_ai_differential(&param));
@@ -470,11 +475,45 @@ pub(crate) fn run() {
                 }
             }
         }
+        // Enriched model: per-surface score history across runs,
+        // identity names (never cookie values), and task graph.
+        let mut history: Vec<Value> = prev
+            .get("history")
+            .and_then(|h| h.as_array())
+            .cloned()
+            .unwrap_or_default();
+        history.push(serde_json::json!({
+            "run": runs,
+            "requests": scanner.requests,
+            "findings": findings.iter().map(|f| serde_json::json!({
+                "param": f.param, "score": f.score,
+            })).collect::<Vec<_>>(),
+        }));
+        if history.len() > 50 {
+            history.drain(..history.len() - 50);
+        }
+        let surfaces: Vec<Value> = {
+            let mut seen: Vec<String> = Vec::new();
+            let mut out = Vec::new();
+            for task in &crawl_tasks {
+                let key = format!("{} {}", task.method, task.url.path);
+                if !seen.contains(&key) {
+                    seen.push(key.clone());
+                    out.push(serde_json::json!({
+                        "surface": key, "source": task.source,
+                    }));
+                }
+            }
+            out
+        };
         let doc = serde_json::json!({
             "target": format!("{method} {target}"),
             "runs": runs,
             "pages": pages,
             "forms": forms,
+            "surfaces": surfaces,
+            "identities": cfg.identities.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+            "history": history,
             "findings": findings.iter().map(|f| serde_json::json!({
                 "param": f.param, "score": f.score, "evidence": f.evidence,
             })).collect::<Vec<_>>(),

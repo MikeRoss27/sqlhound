@@ -794,6 +794,7 @@ mod tests {
             orm_probes: false,
             header_probes: false,
             ai_probes: false,
+            waf_probe: false,
             so_id: false,
             budget: None,
             proxy: None,

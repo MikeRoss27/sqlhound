@@ -5,7 +5,7 @@
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.24.0 · differential SQLi detection, no extraction
+  sqlhound 1.27.0 · differential SQLi detection, no extraction
 ```
 
 Scanner de détection SQLi en Rust, pensé pour les surfaces modernes et la réduction des faux positifs. Contrairement aux scanners blind classiques centrés sur l'extraction, sqlhound cherche d'abord un **oracle différentiel reproductible**.
@@ -55,6 +55,8 @@ Un finding fort exige une paire vrai/faux validée en A/B/A/B :
 - **Header/cookie** (`--header-probes`) : User-Agent, Referer, X-Forwarded-For et cookies de l'opérateur comme surfaces d'injection
 - **Proxy** (`--proxy`) HTTP/HTTPS/SOCKS5, **login** (`--login-url`/`--login-data`, CSRF récolté, re-login sur 401), **resume** (`--session-file`), **tamper** (`space2comment,randomcase,between,charencode`), **OOB** (`--oob-listen`/`--oob-host`, listener intégré), **SPA** (routes `/products/:id` minées dans les bundles, `--render-cmd` pour navigateur headless externe)
 - **Corps multipart et XML** (`--data-multipart`, `--data-xml`)
+- **Modèle d'application persistant** (`--app-model FILE`) : pages, formulaires, findings et historique de scores par surface fusionnés entre runs, les pages connues amorcent le crawler ; les noms d'identités sont gardés, jamais les cookies
+- **WAF fingerprint adaptatif** (`--waf-probe`) : signatures Cloudflare/ModSecurity/Akamai/Imperva/AWS WAF reconnues, variantes tamper testées une par une et recommandation mesurée (`--tamper …`) plutôt que devinée
 - Score, verdict et rapport Markdown
 
 ## Ce que v1.8 ne fait pas
@@ -77,7 +79,7 @@ Sortie pensée pour le terminal et les scripts :
 ╚════██║██║▄▄ ██║██║     ██╔══██║██║   ██║██║   ██║██║╚██╗██║██║  ██║
 ███████║╚██████╔╝███████╗██║  ██║╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝
 ╚══════╝ ╚══▀▀═╝ ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝
-  sqlhound 1.24.0 · differential SQLi detection, no extraction
+  sqlhound 1.27.0 · differential SQLi detection, no extraction
   target  GET http://127.0.0.1:18080/search
   mode    command=scan tasks=1 repeats=2 delay=150ms orm=off timing=off
 
