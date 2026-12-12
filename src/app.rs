@@ -132,7 +132,9 @@ pub(crate) fn run() {
             1
         }
         + usize::from(cfg.ai_probes && !params.is_empty())
-        + usize::from(cfg.waf_probe && !params.is_empty());
+        + usize::from(cfg.waf_probe && !params.is_empty())
+        + usize::from(cfg.variants && !params.is_empty())
+        + usize::from(cfg.auth_probes && !params.is_empty());
     // Resume: load finished findings for this exact target.
     let session_target = format!("{method} {target}");
     let mut loaded_findings: Vec<Finding> = Vec::new();
@@ -400,6 +402,17 @@ pub(crate) fn run() {
     if cfg.waf_probe && !params.is_empty() {
         let param = params[0].clone();
         run_task!("waf [fingerprint]", scanner.scan_waf_fingerprint(&param));
+    }
+    if cfg.variants && !params.is_empty() {
+        let param = params[0].clone();
+        run_task!("variants [post-patch]", scanner.scan_variants(&param));
+    }
+    if cfg.auth_probes && !params.is_empty() {
+        let param = params[0].clone();
+        run_task!(
+            "auth [differential]",
+            scanner.scan_auth_differential(&param)
+        );
     }
     if cfg.ai_probes && !params.is_empty() {
         let param = params[0].clone();

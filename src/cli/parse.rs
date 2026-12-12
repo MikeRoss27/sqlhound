@@ -60,6 +60,8 @@ pub(crate) fn parse_args() -> Result<Config, String> {
         header_probes: false,
         ai_probes: false,
         waf_probe: false,
+        variants: false,
+        auth_probes: false,
         so_id: false,
         budget: None,
         proxy: None,
@@ -220,6 +222,8 @@ pub(crate) fn parse_args() -> Result<Config, String> {
             "--header-probes" => cfg.header_probes = true,
             "--ai-probes" => cfg.ai_probes = true,
             "--waf-probe" => cfg.waf_probe = true,
+            "--variants" => cfg.variants = true,
+            "--auth-probes" => cfg.auth_probes = true,
             "--so-id" => cfg.so_id = true,
             "--budget" => {
                 i += 1;

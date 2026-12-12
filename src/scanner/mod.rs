@@ -121,6 +121,10 @@ impl<'a> Scanner<'a> {
             let proxy =
                 reqwest::Proxy::all(proxy_url).map_err(|e| format!("invalid --proxy URL: {e}"))?;
             builder = builder.proxy(proxy);
+        } else {
+            // Never inherit env proxies silently: a scanner must hit
+            // the target it was pointed at, localhost included.
+            builder = builder.no_proxy();
         }
         let client = builder
             .timeout(Duration::from_secs(10))
@@ -491,9 +495,15 @@ impl<'a> Scanner<'a> {
         if let Some((b, content_type)) = body {
             req = req.header("Content-Type", content_type).body(b);
         }
-        let resp = req
-            .send()
-            .map_err(|e| format!("request to {url} failed: {e}"))?;
+        let resp = req.send().map_err(|e| {
+            let mut msg = format!("request to {url} failed: {e}");
+            let mut src = std::error::Error::source(&e);
+            while let Some(s) = src {
+                msg.push_str(&format!(": {s}"));
+                src = s.source();
+            }
+            msg
+        })?;
         let status = resp.status().as_u16();
         let retry_after_ms = resp
             .headers()

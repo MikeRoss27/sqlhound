@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "sqlhound"
-version = "1.28.1"
+version = "1.30.0"
 dependencies = [
  "reqwest",
  "serde_json",

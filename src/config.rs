@@ -23,6 +23,8 @@ pub(crate) struct Config {
     pub(crate) header_probes: bool,
     pub(crate) ai_probes: bool,
     pub(crate) waf_probe: bool,
+    pub(crate) variants: bool,
+    pub(crate) auth_probes: bool,
     pub(crate) so_id: bool,
     pub(crate) budget: Option<usize>,
     pub(crate) proxy: Option<String>,

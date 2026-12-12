@@ -593,6 +593,33 @@ class Handler(BaseHTTPRequestHandler):
                 '<form action="/login" method="post">'
                 '<input type="hidden" name="csrf_token" value="lab-csrf">'
                 '<input name="user"><input type="password" name="pass"></form>')
+        if path in ("/login-vuln", "/login-safe"):
+            user = params.get("user", "")
+            pw = params.get("pass", "")
+            conn = sqlite3.connect(":memory:")
+            conn.execute("CREATE TABLE users (name TEXT, pass TEXT)")
+            conn.execute("INSERT INTO users VALUES ('alice', 'wonderland')")
+            if path == "/login-vuln":
+                try:
+                    rows = conn.execute(
+                        f"SELECT name FROM users WHERE name='{user}' AND pass='{pw}'"
+                    ).fetchall()
+                except sqlite3.Error as exc:
+                    return self.send_json(500, {"error": f"SQL syntax error: {exc}"})
+                if rows:
+                    return self.send_json(200, {"welcome": rows[0][0], "session": "ok"})
+                exists = conn.execute(
+                    "SELECT 1 FROM users WHERE name=?", (user,)
+                ).fetchone()
+                if exists:
+                    return self.send_json(401, {"error": "wrong password for this account"})
+                return self.send_json(401, {"error": "no such user"})
+            rows = conn.execute(
+                "SELECT name FROM users WHERE name=? AND pass=?", (user, pw)
+            ).fetchall()
+            if rows:
+                return self.send_json(200, {"welcome": rows[0][0], "session": "ok"})
+            return self.send_json(401, {"error": "invalid credentials"})
         if path == "/auth-search":
             if "session=auth-session" not in cookie:
                 return self.send_json(401, {"error": "unauthorized"})
