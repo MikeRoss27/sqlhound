@@ -30,15 +30,54 @@ pub(crate) fn cluster_token(token: &str) -> String {
     token.to_string()
 }
 
+/// Mask JWTs (`eyJ<header>.<payload>.<signature>`) in a lowercased body
+/// before cluster tokenization. A login baseline that mints a fresh JWT
+/// per request (Juice Shop: iat/exp tick every second, RSA signature
+/// follows) otherwise splits into short base64url chunks that
+/// `cluster_token` cannot mask, and the baseline reads as unstable
+/// whenever the samples straddle a second boundary.
+pub(crate) fn mask_jwts(lower_body: &str) -> String {
+    let bytes = lower_body.as_bytes();
+    let mut out = String::with_capacity(lower_body.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if lower_body[i..].starts_with("eyj") {
+            let mut j = i;
+            let mut dots = 0;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_' | b'.'))
+            {
+                if bytes[j] == b'.' {
+                    dots += 1;
+                }
+                j += 1;
+            }
+            if dots >= 2 && j - i >= 40 {
+                out.push_str(" jwt ");
+                i = j;
+                continue;
+            }
+        }
+        // Push one UTF-8 char verbatim.
+        let ch_len = lower_body[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&lower_body[i..i + ch_len]);
+        i += ch_len;
+    }
+    out
+}
+
 pub(crate) fn fingerprint(r: &Response) -> Fingerprint {
-    let tokens: Vec<String> = r
-        .body
-        .to_ascii_lowercase()
+    let lower = r.body.to_ascii_lowercase();
+    let tokens: Vec<String> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
         .map(|t| t.to_string())
         .collect();
-    let cluster_tokens = tokens.iter().map(|t| cluster_token(t)).collect();
+    let cluster_tokens = mask_jwts(&lower)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(cluster_token)
+        .collect();
     Fingerprint {
         status: r.status,
         len: r.body.len(),
@@ -370,6 +409,26 @@ mod tests {
         let d = fp(200, r#"{"results":[{"id":3},{"id":2},{"id":1}]}"#);
         assert!(similarity(&c, &d) < 0.85);
         assert_eq!(nearest_baseline_sim(&[a.clone(), b.clone()], &b), 1.0);
+    }
+
+    #[test]
+    fn rotating_jwt_baseline_is_cluster_stable() {
+        // Juice Shop login shape: fresh JWT per request, short base64url
+        // chunks in payload/signature that per-token masking misses.
+        let a = fp(
+            200,
+            r#"{"authentication":{"token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJkYXRhIjp7ImlkIjoxLCJlbWFpbCI6ImFkbWluQGp1aWNlLXNoLm9wIiwiaWF0IjoxNzY1NTAwMDAwLCJleHAiOjE3NjU1MDM2MDB9.AbC-123_dEf456GhI-789jKl_012MnO-345pQr_678StU-901vWx_234YzA","bid":1,"umail":"admin@juice-sh.op"}}"#,
+        );
+        let b = fp(
+            200,
+            r#"{"authentication":{"token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJkYXRhIjp7ImlkIjoxLCJlbWFpbCI6ImFkbWluQGp1aWNlLXNoLm9wIiwiaWF0IjoxNzY1NTAwMDAxLCJleHAiOjE3NjU1MDM2MDF9.XyZ-987_qWe654RtY-321uIo_098PaS-765dFg_432HjK-109lZx_876CvB","bid":1,"umail":"admin@juice-sh.op"}}"#,
+        );
+        let (raw, cluster) = baseline_stability(&[a.clone(), b.clone()]);
+        assert!(raw < 0.85, "raw stability {raw}");
+        assert!(cluster >= 0.95, "cluster stability {cluster}");
+        // A failed login must still diverge on cluster tokens.
+        let denied = fp(401, r#"{"error":"Invalid email or password."}"#);
+        assert!(similarity_cluster(&a, &denied) <= 0.70);
     }
 
     #[test]

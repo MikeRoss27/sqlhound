@@ -16,7 +16,7 @@ GraphQL · ORM leak · second-order · multi-identity · replayable proof.
 
 [![CI](https://github.com/MikeRoss27/sqlhound/actions/workflows/ci.yml/badge.svg)](https://github.com/MikeRoss27/sqlhound/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.82%2B-orange)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/version-1.28.0-blue)](#)
+[![Version](https://img.shields.io/badge/version-1.28.1-blue)](#)
 [![Benchmark](https://img.shields.io/badge/lab%20benchmark-47%2F47-brightgreen)](docs/benchmark.md)
 [![False positives](https://img.shields.io/badge/false%20positives-0%2F10-brightgreen)](docs/benchmark.md)
 
@@ -98,6 +98,8 @@ Internal lab: **47/47 scenarios, recall 34/34, 0 false positives** on
 External smoke benchmark vs sqlmap and Ghauri on DVWA, WebGoat and
 Juice Shop, with honest limits:
 [docs/external-benchmark.md](docs/external-benchmark.md).
+Head-to-head vs injekt (detection, requests counted by proxy):
+[docs/benchmark-injekt.md](docs/benchmark-injekt.md).
 
 ## Documentation
 
